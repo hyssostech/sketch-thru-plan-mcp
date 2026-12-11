@@ -66,10 +66,52 @@ describe("contract pins are reachable from a remote ref", () => {
     expect(r.status).toBe(2);
   });
 
+  // The contract is pinned from a release branch (release/5.12): a branch name with a slash counts, and
+  // when pin.json tracks a branch, the report says whether the pinned commit is on it.
+  describe("a release branch", () => {
+    const rel = join(root, "rel.git");
+    const relWork = join(root, "rel-work");
+    git(root, "init", "-q", "--bare", rel);
+    git(root, "init", "-q", relWork);
+    const c = (msg: string) => (git(relWork, "commit", "-q", "--allow-empty", "-m", msg), git(relWork, "rev-parse", "HEAD"));
+    const onBoth = c("on a-branch and release/5.12");
+    git(relWork, "push", "-q", rel, "HEAD:refs/heads/a-branch");
+    const onReleaseOnly = c("on release/5.12 only");
+    git(relWork, "push", "-q", rel, "HEAD:refs/heads/release/5.12");
+    git(relWork, "checkout", "-q", "-b", "side", onBoth);
+    const onSideOnly = c("on a-branch only");
+    git(relWork, "push", "-q", rel, "HEAD:refs/heads/a-branch");
+    const tracked = (ref: string) => {
+      const dir = pins(ref, ref);
+      writeFileSync(join(dir, "pin.json"), JSON.stringify({ ref, track: "release/5.12" }));
+      return dir;
+    };
+
+    it("accepts a commit that is only on release/5.12", () => {
+      const r = run("--remote", rel, "--pin-dir", pins(onReleaseOnly, onReleaseOnly));
+      expect(r.stderr).toBe("");
+      expect(r.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, e\.g\. release\/5\.12\n/);
+      expect(r.status).toBe(0);
+    });
+
+    it("names the tracked branch when the pinned commit is on it", () => {
+      const r = run("--remote", rel, "--pin-dir", tracked(onBoth));
+      expect(r.stderr).toBe("");
+      expect(r.stdout).toMatch(/contract commit \w+ is on 2 ref\(s\) .*, including the tracked branch release\/5\.12\n/);
+      expect(r.status).toBe(0);
+    });
+
+    it("says so when the pinned commit is reachable but not on the tracked branch", () => {
+      const r = run("--remote", rel, "--pin-dir", tracked(onSideOnly));
+      expect(r.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, e\.g\. a-branch; not on the tracked branch release\/5\.12\n/);
+      expect(r.status).toBe(0);
+    });
+  });
+
   // A pin that names no full commit SHA is refused with the reason, before any fetch: the remote here
   // cannot be read, so an exit of 2 (UNCHECKED) would mean the pin was not looked at first.
   const BAD_PINS: Array<[string, string | null]> = [
-    ["no ref", JSON.stringify({ version: "0.9.15" })],
+    ["no ref", JSON.stringify({ version: "0.9.11.1" })],
     ["a null ref", JSON.stringify({ ref: null })],
     ["a numeric ref", JSON.stringify({ ref: 42 })],
     ["a branch name", JSON.stringify({ ref: "main" })],
@@ -99,6 +141,7 @@ describe("contract pins are reachable from a remote ref", () => {
   const live = run();
   it.skipIf(live.status === 2)(`the committed pins are on a branch or tag of hyssostech/sketch-thru-plan-sdk-js${live.status === 2 ? ` (skipped: ${live.stderr.trim()})` : ""}`, () => {
     expect(live.stderr).toBe("");
+    expect(live.stdout).toMatch(/contract commit \w+ .*, including the tracked branch release\/5\.12\n/);
     expect(live.status).toBe(0);
   });
 });

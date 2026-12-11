@@ -95,6 +95,8 @@ export interface ContractPin {
   path: string;
   ref: string;
   version: string;
+  /** The branch the pin follows; the drift check compares with it (absent: main). */
+  track?: string;
 }
 
 export const defaultContractPath = fileURLToPath(

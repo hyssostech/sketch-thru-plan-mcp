@@ -30,50 +30,47 @@ path (`server.ts`, `write.ts`, `connection.ts`), so separate branches would conf
 A to D are generated from the contract, so a new object-typed param needs no test edit. A is fixed in the
 contract (sdk-js); B to D by one schema-guided step in `args.ts`; G in the refusal text. E and F passed unfixed.
 
-## Handoff (round 3, after reviews r1 and r2)
+## Handoff (round 4, Q489 A)
 
-**Heads.** sdk-js `claude/stp-live-bugs` off 48673ae (release/5.12): acfc738, eb995bb (version 0.9.15, the
-pin target), then a test-only round-3 commit; no PR. stp-mcp `claude/stp-live-bugs` stays pinned to eb995bb
-(contract 0.9.15, rules 1.0.10), an ancestor of the sdk-js head, so still reachable. Engine: read only.
+**Landed by fast-forward.** sdk-js release/5.12 48673ae..296dbd9, no force (VERIFIED: `git merge-base
+--is-ancestor origin/release/5.12 HEAD` true before; `git ls-remote` after: release/5.12 = 296dbd9, main
+unchanged at 14585c4, no tag, no PR). The fix is acfc738, eb995bb, the round-3 tests, and 296dbd9 (version).
 
-**Version and landing are the operator's call (Q489).** 0.9.15 is free on every ref (VERIFIED: `git grep`
-over all branches and tags), but eb995bb is built on release/5.12 (0.9.11): it lacks main's 0.9.12-0.9.14
-content, so publishing it as 0.9.15 would mislead SDK users. Not changed here: the version, the pin target.
+**Version 0.9.11.1, a patch of the 0.9.11 line.** The contract's `info.version` is a free string. The rules
+schema's `contractVersion` pattern was `^\d+\.\d+\.\d+$`, and 0.9.12 to 0.9.14 are taken on main and other
+branches, so it now allows an optional fourth part (backward compatible); the rules' own `version` stays
+1.0.10. Existing tags (`sdk-v0.6.x`, `plugins-v…`) number packages, not contracts, so no tag form applies.
+A new sdk-js test checks both versions against the patterns their schema declares (red first: 0.9.11.1
+against the 3-part pattern; VERIFIED).
 
-**Pin reachability.** `node scripts/update-contract.mjs --check-reachable` exits 1 when a pinned commit is on
-no sdk-js branch or tag, 2 when it cannot fetch, and 1 with an `INVALID:` reason when a pin file is missing,
-not JSON, or has no full 40-character SHA (checked before any fetch; was a TypeError). VERIFIED: exit 0 on
-the real pins. In `contract-drift.yml` it is now the first script step of the `check` job, with no `if:`;
-`--check` follows with `if: !cancelled()`, so each reports. `--check` is UNCHECKED here (GitHub API 401);
-it reports drift until sdk-js main carries the fix (VERIFIED with `cmp`: pins match eb995bb, not main).
+**Tracking release/5.12.** pin.json has `"track": "release/5.12"`. `--check` and a GitHub re-pin default
+to it, `--ref` overrides, `--track` sets it, and a re-pin keeps it. The workflow step is unchanged
+(`--check`), so CI compares with release/5.12. A source it cannot read is now `UNCHECKED` (exit 2,
+reason, no stack), not exit 1 with a stack. `--check --from-git <clone> --ref <ref>` is allowed now.
+`--check-reachable` accepts any branch and names the tracked one.
 
-**Review items fixed.**
-- r1: the guards cover components, method params and results, and `x-stpEvents`; `args.ts` documents what it
-  does not walk and the reviewer's test fails when a re-pin adds one; an empty refusal names no version.
-- r2-1: reachability runs before drift; `drift-workflow.test.ts` fails if the step is removed, moved after
-  `--check` or into another job, or given an `if:` or `continue-on-error`.
-- r2 no-ref: refused with a reason (above), 16 cases in `pin-reachable.test.ts`.
-- r2-2: both guards now say the same: an object-shaped node must be `"type": "object"`, so a type list,
-  `["object","null"]` included, fails in sdk-js too. No schema uses one (VERIFIED: both suites green).
-- r2-3: "object-shaped" now means any object-only keyword: `properties`, `required` (an array, not a param's
-  `required: true`), `additionalProperties`, `patternProperties`, `propertyNames`, `min/maxProperties`,
-  `dependentRequired`. Planted: 9 shapes x 6 bad types x 4 regions in each repo.
+**Review items kept.** R2-1 step order, the no-ref refusal, type lists rejected in both repos, and
+`required`/`additionalProperties` as object-only keywords: all still green (rows below).
 
 **Checks.** VERIFIED with `npm run build && npx vitest run <file>` (sdk-js: `npx vitest run <file>`).
-Red is against the previous round's code, with the new tests in place.
 
 | Check | Tests | Red → green |
 |---|---|---|
-| contract-tools `drift-workflow.test.ts` | 6 | 2 red (old step order) → 6/6 |
-| contract-tools `pin-reachable.test.ts` | 21 | 16 red (TypeError, or fetched first) → 21/21 |
-| contract-tools `object-types.test.ts` | 220 | 192 red (`properties`-only predicate) → 220/220 |
-| live `wire-robustness.test.ts`, `string-for-object.test.ts`, `review-stp-live-bugs.test.ts` | 37, 88, 12 | all green |
-| sdk-js `contract.object-types.vitest.ts` | 219 | 36 red (type list allowed), 192 red (`properties` only) → 219/219 |
-| stp-mcp full suite (21 files) | 586 | 586/586 |
-| sdk-js full suite (37 files); `node json-api/check-openrpc.js` | 558 | 558/558; Validation OK, exit 0 |
+| contract-tools `drift-track.test.ts` (new; fake GitHub served locally) | 16 | 13 red (no track, asks main, stack traces, track dropped); `--check --from-git` red on the old script → 16/16 |
+| contract-tools `pin-reachable.test.ts` | 24 | 3 new red (no tracked-branch note) → 24/24, live case included |
+| contract-tools `drift-workflow.test.ts`, `object-types.test.ts` | 6, 220 | 6/6, 220/220 |
+| stp-mcp full suite (22 files) | 605 | 605/605; snapshot diff: `contractVersion` only |
+| sdk-js full suite (37 files); `check-openrpc.js`; `sample-parity.mjs --check` | 559 | 559/559; Validation OK; up to date |
+
+Show it green (VERIFIED): `--check-reachable` exit 0, both pins "including the tracked branch
+release/5.12"; `--check --from-git <sdk-js clone> --ref origin/release/5.12` exit 0 ("up to date"); the three
+pinned files equal `raw.githubusercontent.com/…/release/5.12/…` byte for byte (`curl` + `cmp`). The GitHub
+`--check` itself is UNCHECKED here: the commits API answers 403 (it printed `UNCHECKED`, exit 2). Green in CI
+is INFERRED from the byte comparison. A run with a token from `gh auth token` was denied by the auto-mode
+classifier; it was not retried or routed around.
 
 search_docs recall@5 73/73 = 1.000 (floor 0.98); tool choice 36/36 (floor 1); both VERIFIED. `git diff --stat
-main -- packages/knowledge` shows only `test/server.test.ts` (the 0.9.15 literal); stp-docs pin untouched.
+main -- packages/knowledge` shows only `test/server.test.ts` (version literal); stp-docs pin untouched.
 
 **Owed: live claims, not tried (supervisor ruling).** No engine is reachable here.
 1. STP-1475: GetAllObjects and GetPoidObject answer on a 5.11.1+ image (INFERRED from source).
@@ -85,12 +82,11 @@ main -- packages/knowledge` shows only `test/server.test.ts` (the 0.9.15 literal
 **Open decisions (recommendation first).**
 1. JSON text where an object goes: **parse it and say so** (done), or refuse it (a one-line change in `args.ts`).
 2. uuid header: **ask STP to downgrade the missing-uuid warning**; a browser client cannot send it.
-3. d845d85 GetScenarioContent fallback: **do not port it** (5.11.1+ dispatch the reads; INFERRED).
+3. Forward-port the fix to sdk-js main (0.9.15 there): **yes, separately**, under its own ruling.
+4. d845d85 GetScenarioContent fallback: **do not port it** (5.11.1+ dispatch the reads; INFERRED).
 
-**Landing (after Q489).** sdk-js first, then stp-mcp. If the SHA changes on landing, re-pin
-(`npm run contract:update -- --ref <sha>`, `npx vitest run -u`); `--check-reachable` catches a stale pin.
-Jira: STP-1473 In Review once landed, Done after item 5. STP-1474 resolve (E, F verified client side).
-STP-1475 close once the deployed image is 5.11.1+ and item 1 passes.
+Jira: STP-1473 In Review now that it is on release/5.12, Done after item 5. STP-1474 resolve (E, F
+verified client side). STP-1475 close once the deployed image is 5.11.1+ and item 1 passes.
 
 **Trailer.** Commits carry only the `Claude-Session:` trailer. The default `Co-Authored-By` line names a model
 and was dropped; the sdk-js commits' author is the generic "Claude" no-reply identity.

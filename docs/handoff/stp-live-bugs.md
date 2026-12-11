@@ -71,8 +71,7 @@ change (INFERRED: the pinned file's content is the same). The two land together,
 | sdk-js `contract.object-types.vitest.ts` (A, upstream) | 2 tests | 1 red → 2/2 |
 | stp-mcp full suite | 313 tests | 101 failed → 313/313 |
 
-sdk-js full suite: 339/339 before and after the schema change, and `check-openrpc.js` OK (VERIFIED). These
-were measured before the guard file was added; the guard file alone is 2/2.
+sdk-js: full suite 339/339 before and after the schema change (measured before the guard file), check-openrpc OK (VERIFIED).
 Harness fix after the red run: string-for-object `run()` waits for the stub socket to go quiet. An inform's
 frame could arrive after its call returned and count under the next call. That race, not the server, caused
 the first C failures after the fix (VERIFIED by printing both results). B and D were red for the right reason.

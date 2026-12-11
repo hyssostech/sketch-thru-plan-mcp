@@ -40,7 +40,7 @@ const COMMITTED_SHAS = { [CONTRACT]: CONTRACT_SHA, [RULES]: RULES_SHA, [SCHEMA]:
 const upstream: {
   files: Record<string, string>;
   shas: Record<string, string>;
-  commits: "ok" | "empty" | 404;
+  commits: "ok" | "empty" | "gone" | 404;
   raw: "ok" | 500;
 } = { files: {}, shas: {}, commits: "ok", raw: "ok" };
 /** The refs resolved (commits without a path), the tips files were looked up at, and the raw reads. */
@@ -67,7 +67,9 @@ beforeAll(async () => {
       (path === null ? asked : atTip).push(url.searchParams.get("sha") ?? "");
       if (upstream.commits === 404) return res.writeHead(404).end("{}");
       const sha = path === null ? TIP : upstream.shas[path];
-      return res.end(JSON.stringify(upstream.commits === "empty" || !sha ? [] : [{ sha }]));
+      // "empty": the ref resolves, but no commit at it touches the files. "gone": the ref is no commit (422).
+      if (upstream.commits === "gone" && path === null) return res.writeHead(422).end("{}");
+      return res.end(JSON.stringify((upstream.commits === "empty" && path !== null) || !sha ? [] : [{ sha }]));
     }
     const raw = url.pathname.match(new RegExp(`^/raw/${REPO}/([0-9a-f]{40})/(.+)$`));
     if (raw) rawAsked.push(`${raw[1]}:${raw[2]}`);
@@ -170,6 +172,20 @@ describe("the drift check compares the pins with the branch they track", () => {
   }
 });
 
+describe("a ref the source does not have is INVALID, never UNCHECKED or DRIFT (N-T)", () => {
+  for (const [what, extra] of [["the tracked branch", []], ["--ref", ["--ref", "release/9.99"]]] as const) {
+    it(`when ${what} is gone from GitHub`, async () => {
+      reset();
+      upstream.commits = "gone";
+      const r = await run("--check", "--pin-dir", pinDir("release/9.99"), ...extra);
+      expect(r.stderr).toMatch(new RegExp(`^INVALID: (--ref|the tracked branch) release/9\\.99 is no branch(, tag or commit)? of ${REPO}`));
+      expect(r.stderr.trim().split("\n")).toHaveLength(1);
+      noStack(r.stderr);
+      expect(r.status).toBe(1);
+    });
+  }
+});
+
 describe("a drift check that cannot read its source says UNCHECKED, never DRIFT", () => {
   const cases: [string, () => void, string[]][] = [
     ["the commits API answers 404", () => (upstream.commits = 404), []],
@@ -240,10 +256,11 @@ describe("a re-pin keeps the branch the pin tracks", () => {
     const red = check("--ref", "main");
     expect(red.stderr).toContain(`DRIFT: the pinned contract differs from ${c}@main`);
     expect(red.status).toBe(1);
+    // A ref that is not there is a wrong name, not an unreadable source (N-T): INVALID, exit 1.
     const missing = check("--ref", "no-such-branch");
-    expect(missing.stderr).toMatch(new RegExp(`^UNCHECKED: could not read ${c}@no-such-branch: \\S`));
+    expect(missing.stderr).toMatch(new RegExp(`^INVALID: --ref no-such-branch is no branch, tag or commit of ${c}; `));
     noStack(missing.stderr);
-    expect(missing.status).toBe(2);
+    expect(missing.status).toBe(1);
   });
 
   it("a re-pin from a local clone keeps the track too", () => {

@@ -89,11 +89,13 @@ describe("contract pins are reachable from a remote ref", () => {
     expect(none.stdout).toBe("");
     expect(none.status).toBe(1);
     const given = run("--remote", remote, "--pin-dir", pins(onTag, onTag, {}), "--ref", "some-branch");
-    expect(given.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, e\.g\. v1; not on the ref some-branch\n/);
+    expect(given.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, e\.g\. v1; not on the branch some-branch\n/);
     expect(given.status).toBe(0);
+    // A track the remote does not have is a stale pin, not a report: INVALID, exit 1 (N-T).
     const missing = run("--remote", remote, "--pin-dir", pins(onBranch, onBranch, { track: "release/9.99" }));
-    expect(missing.stdout).toMatch(/; the tracked branch release\/9\.99 is no branch, tag or commit of the remote\n/);
-    expect(missing.status).toBe(0);
+    expect(missing.stderr).toMatch(/^INVALID: the tracked branch release\/9\.99 is no branch of .*; it is the track in the contract pin \(.*\)/);
+    expect(missing.stdout).toBe("");
+    expect(missing.status).toBe(1);
   });
 
   it("says UNCHECKED, and exits 2 within the timeout, when the remote never answers", async () => {

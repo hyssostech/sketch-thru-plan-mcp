@@ -593,12 +593,18 @@ git diff packages/contract-tools   # review what agents will see change
 The pins follow one sdk-js branch, named by `track` in `contract/pin.json` (now `release/5.12`, the
 contract line STP 5.12 ships). Every mode (re-pin, `--check`, `--from-git`, `--check-reachable`) reads
 one ref, resolved one way: `--ref` if given, else the pin's `track`, else it refuses. It never reads
-`HEAD` or falls back to `main`; a bad or empty track, an unparsable pin.json, or a `--ref` such as `HEAD`
-that names whatever is checked out is refused with the reason. `--track <branch>` changes the track, and
-a re-pin keeps it. With `--from-git`, a local branch that differs from `origin/<branch>` is refused; name
-one with `--ref`. The check compares the files and their pin records, and exits 1 on drift, 2
-(`UNCHECKED`) when it cannot read the source. `--check-reachable` exits 1 when a pinned commit is on no
-sdk-js branch or tag. Git and HTTP reads time out (`--timeout <s>`, default 120).
+`HEAD` or falls back to `main`. One name rule covers `--ref`, `--track` and the pin's track: a track is a
+branch name; `--ref` is a branch, a tag or a full 40-character lowercase commit SHA. Symbolic names
+(`HEAD`, `@`, `FETCH_HEAD` and other `*_HEAD`, `origin/HEAD`, `@{...}`), qualified paths (`refs/...`,
+`heads/...`, `tags/...`, `remotes/...`) and abbreviated or upper-case SHAs are refused before anything is
+read. A name that is both a branch and a tag, or a SHA that is also a ref name, is refused, never guessed;
+a name the source does not have is `INVALID` (exit 1). `--track <branch>` changes the track, and a re-pin
+keeps it. With `--from-git`, a local branch that differs from `origin/<branch>` is refused; name one with
+`--ref`. The check compares the files and their pin records, and exits 1 on drift, 2 (`UNCHECKED`) when it
+cannot read the source. On GitHub the commits API resolves the name, so a branch/tag clash there is not
+detected; check from a clone for that. `--check-reachable` exits 1 when a pinned commit is on no
+sdk-js branch or tag, and 2 (`UNCHECKED`) when the remote is shallow, since that cannot be decided. Git
+and HTTP reads time out (`--timeout <s>`, default 120).
 
 The same script pins the call-validation rules and their schema (`contract/validations-pin.json`),
 each file (the schema included) at the last commit that touched it; the rules name the contract version they were checked

@@ -24,61 +24,61 @@ path (`server.ts`, `write.ts`, `connection.ts`), so separate branches would conf
 | E. / F. Concurrent sends / reconnect | 25 calls at once; 3 dropped connections re-Register and re-join | the stub |
 | G. Refusal without a reason | Says no reason was given; a reason passes through; no answer ends in a timeout `isError` | the stub |
 
-## The ref rule (round 5, D714), stated before the code
+## The ref rule (D714), stated before the code
 
-One resolver picks the sdk-js ref for every mode: `--check`, a re-pin, both with or without `--from-git`, and
-`--check-reachable`. Its order is (1) `--ref`; (2) the pin's `track` (`--track` stands in for it, and only a
-re-pin writes it); (3) otherwise **refuse**. It never uses HEAD and never falls back to main.
-- pin.json that exists but is not a JSON object is refused (`INVALID`, exit 1), as is a `track` that is
-  present but empty, not a string, or not a valid branch name. pin.json that is absent just means no track.
-- No `--ref` and no track: `REFUSED`, exit 1. A flag with no or a repeated value, an unknown argument, or a
-  `--ref` that names the checkout (`HEAD`, `@`, `x@{1}`): `REFUSED`, exit 1.
-- The name becomes one commit first (GitHub API, or `git rev-parse` in the clone); every file is read at its
-  own last commit below it, and the name and commit are printed. In a clone, a local branch that differs from
-  `origin/<name>` is refused; pass `--ref` with the one you mean.
-- The schema is read at its own last commit (G5) and recorded as `schemaRef`. `--check` also compares every
-  pin record field (repo, paths, refs, versions) with the source (N1/N2/R9): `DRIFT: … records no schemaRef`.
-- A version mismatch is `INVALID`, exit 1, no stack (G4). Every git and HTTP call has a timeout (default
-  120 s, `--timeout <s>`), git runs with `GIT_NO_LAZY_FETCH=1`; a timeout is `UNCHECKED`, exit 2.
+One resolver picks the sdk-js ref for every mode (`--check`, a re-pin, both with or without `--from-git`, and
+`--check-reachable`): (1) `--ref`; (2) the pin's `track` (`--track` stands in for it; only a re-pin writes it);
+(3) otherwise **refuse**. Never HEAD, never main. pin.json that is not a JSON object is `INVALID`; absent means
+no track. Unknown, repeated or empty arguments are `REFUSED`. Each file is read at its own last commit below
+the resolved commit (G5; `schemaRef`), `--check` compares every pin record field, and every git and HTTP call
+has a timeout (`--timeout <s>`, `GIT_NO_LAZY_FETCH=1`).
 
-## Handoff (round 5, D714)
+**Round 6 (F1, closed by construction).** One validator, `refName()`, judges `--ref`, `--track` and the pin's
+track alike, before anything is read. A track is a branch name; `--ref` is a branch, a tag or a full 40-hex
+lowercase SHA. Refused: `@`, `@{…}`, any path component `HEAD` or `*_HEAD` (so `origin/HEAD`), `refs/`,
+`heads/`, `tags/`, `remotes/` prefixes, abbreviated (4+ hex) or upper-case SHAs, and a 40-hex track. Lookup is
+explicit, never git DWIM: `refs/heads` and `refs/remotes/origin` for a branch, `refs/tags` for a tag,
+`refs/remotes/<n>` for a remote-tracking branch, the object for a SHA. A name that is both a branch and a tag,
+or a SHA that is also a ref name, is `REFUSED` (closes N-A); a missing name is `INVALID`, exit 1 (N-T, in every
+mode, reachability included). The report names what was read: the tracked branch, the branch, the tag, the
+commit, the remote-tracking branch, or on GitHub "the ref". Verdicts are thrown (`Stop`), never
+`process.exit`, so the reachability temp dir is removed in `finally` on every path (N-L). The reachability
+fetch uses `--update-shallow`, and a shallow remote is `UNCHECKED`, exit 2, not UNREACHABLE (N-S).
 
-**Done.** `scripts/update-contract.mjs` has the one resolver above. G5 fixed; `validations-pin.json` re-pinned
-from the clone and gains only `"schemaRef": "296dbd9…"` (the three pinned files are unchanged). r4 nits fixed:
-N3–N5, G4/N6/R12, the reachability timeout, and the guard survivors (`unevaluatedProperties`-only node,
-`dependentSchemas`, `if`/`then`/`else`, `prefixItems`, `contains`, `contentSchema` and every other subschema
-position, `$ref` beside object keywords). Contract-pin messages now share one form, "the contract pin (file)".
-Still out of scope by design: `undispatched-param` (no tool exists for it). Upstream note: the sdk-js guard
-still passes an `unevaluatedProperties`-only node (none exists in the contract today); not changed here.
-README "Re-pinning the contract" and the drift workflow comment restate the rule.
+## Handoff (round 6, D714)
 
-**Checks.** VERIFIED with `npm run build && npx vitest run <file>`. Red = the new tests against fc59404's
-script (copied in, `cmp` restored) or, for the guard, the fc59404 walker and predicates swapped in.
+**Checks.** VERIFIED with `npm run build && npx vitest run <file>`; red = the same tests with f3c8d97's
+script copied in (`cmp` restored).
 
-| Check | Tests | Red at fc59404 → green |
+| Check | Tests | Red at f3c8d97 → green |
 |---|---|---|
-| `ref-matrix.test.ts` (new): 4 modes × ref given or not × track valid/empty/bad/missing × pin parsable or not × local HEAD on main/track/detached/elsewhere, plus a diverged clone | 136 | 130 red (O2 among them: from-git re-pin on main read HEAD's contract) → 136/136 |
-| `drift-track.test.ts` (refusals, records, G5, timeouts, arguments, version mismatch) | 37 | 29 red → 37/37 |
-| `pin-reachable.test.ts` (schema pin, no-ref refusal, fetch timeout; live case ran) | 27 | 3 red → 27/27 |
-| `object-types.test.ts` (12 shapes × 23 positions × 4 regions, bad types, `$ref` cases) | 1416 | 486 red → 1416/1416 |
-| stp-mcp full suite (23 files) | 1961 | 1961/1961; no snapshot change |
+| `ref-names.test.ts` (new): 26 name forms (HEAD, @, head, FETCH/ORIG/MERGE_HEAD, origin/HEAD, HEAD~0, HEAD^, @{u}, @{-1}, main@{1}, refs/…, heads/…, tags/…, remotes/…, 4/12-char, upper-case and branch-named SHA prefixes, 40-hex track, SHA = branch name, branch = tag, -main, missing) × 5 modes × --ref/--track/pin track; each asserts one-line verdict, exit, pin dir unchanged, temp dir empty; plus positive forms, shallow remote, fetch failure, missing track | 375 | 326 red → 375/375 |
+| `drift-track.test.ts` (+ missing ref on GitHub, missing `--ref` in a clone now INVALID) | 39 | 3 red → 39/39 |
+| `pin-reachable.test.ts` (missing track now INVALID; "not on the branch") | 27 | 1 red → 27/27 |
+| `ref-matrix.test.ts`, `object-types.test.ts` (round 5) | 136, 1416 | unchanged, green |
+| stp-mcp full suite (24 files) | 2338 | 2338/2338; no snapshot change |
 
 Show it green (VERIFIED, exit codes printed): `--check-reachable` exit 0, all three pins "including the tracked
 branch release/5.12"; `--check --from-git <sdk-js clone>` with `--ref origin/release/5.12` and with no `--ref`
-(resolves the track) both exit 0 "up to date … (296dbd907e18)". The GitHub `--check` is UNCHECKED here (commits
-API 403, exit 2); green in CI is INFERRED. No token from `gh auth token` was used (the classifier denied it in
-round 4; not retried). search_docs recall@5 73/73 (floor 0.98); tool choice 36/36 (floor 1). `git diff --stat
-main -- packages/knowledge` shows only `test/server.test.ts` (version literal); stp-docs pin and eval untouched.
+both exit 0 "up to date … (296dbd907e18)"; `--ref HEAD`, `origin/HEAD`, `@`, `FETCH_HEAD`, `refs/heads/main`,
+`296d` and `--track HEAD`/`origin/HEAD`/40-hex all REFUSED, exit 1. The GitHub `--check` is UNCHECKED here
+(commits API 403, exit 2; run without the env tokens); green in CI is INFERRED. No `gh auth token` and no sdk-js
+API probe (both denied by the classifier; not retried). recall@5 73/73 (floor 0.98); tool choice 36/36
+(floor 1). `git diff --stat main -- packages/knowledge`: only `test/server.test.ts` (version literal).
 
-INFERRED, not reproduced: r4's shallow remote that spawned ~12,000 git processes (a `--depth 1` bare remote
-ends in <0.1 s with both scripts here); `GIT_NO_LAZY_FETCH=1`, `--filter=tree:0` and the timeout bound it.
+INFERRED: on GitHub the commits API resolves the name, answering 422 for no commit (→ INVALID) and 404 for no
+repo (→ UNCHECKED); a branch/tag clash there cannot be seen, so check from a clone for that (README says so).
+
+**Upstream follow-up (U1, non-blocking).** The sdk-js object-type guard skips the `unevaluated*` keywords (an
+`unevaluatedProperties`-only node passes; none in the contract today); stp-mcp's walker covers it.
 
 ## Earlier rounds, kept
 
+- Round 5: one resolver for every mode, G5 `schemaRef`, r4 nits N3–N6/G4/R12, guard survivors; red at fc59404.
 - Round 4 (Q489 A): sdk-js release/5.12 fast-forwarded 48673ae..296dbd9 (no force, no tag, no PR); contract
   0.9.11.1, a patch of the 0.9.11 line (rules schema's `contractVersion` pattern allows a fourth part); pin.json
   tracks release/5.12. sdk-js suite 559/559, `check-openrpc.js` OK, `sample-parity.mjs --check` up to date.
-  R2-1 step order and the round-2 object keywords stay green in the suites above.
+  R2-1 step order and the round-2 object keywords stay green.
 
 **Owed: live claims, not tried (supervisor ruling).** No engine is reachable here.
 1. STP-1475: GetAllObjects and GetPoidObject answer on a 5.11.1+ image (INFERRED from source).

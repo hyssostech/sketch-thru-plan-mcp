@@ -133,6 +133,11 @@ async function run(tool: string, args: Record<string, unknown>) {
   const mark = engine.received.length;
   const res = await client.callTool({ name: tool, arguments: args });
   const text = (res.content as { text: string }[])[0].text;
+  // An inform has no answer, so its frame can reach the stub after the call returns: wait until the socket is quiet.
+  for (let seen = -1; seen !== engine.received.length; ) {
+    seen = engine.received.length;
+    await new Promise((r) => setTimeout(r, 25));
+  }
   const wire = engine.received.slice(mark).filter((r) => r.method === tool).map((r) => r.params);
   return { isError: res.isError === true, text, wire };
 }

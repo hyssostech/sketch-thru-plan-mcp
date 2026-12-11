@@ -26,6 +26,7 @@ import {
   type ValidationRules,
   type ValidationsPin,
 } from "stp-mcp-contract-tools";
+import { objectArgs } from "./args.js";
 import { ACTIONS_URI, ActionLog, MAX_ACTIONS } from "./actions.js";
 import { DEFAULT_V10_TIMEOUT_S, type LiveConfig } from "./config.js";
 import { StpConnection, StpError } from "./connection.js";
@@ -178,9 +179,11 @@ export function createLiveServer(options: LiveServerOptions): LiveServer {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const ajv = new AjvJsonSchemaValidator();
   // Every dispatched method gets a validator, so a write called by name is checked like a listed one.
+  const allTools = [...generateTools(contract).tools, ...clientTools];
   const validators = new Map<string, JsonSchemaValidator<unknown>>(
-    [...generateTools(contract).tools, ...clientTools].map((t) => [t.name, ajv.getValidator(t.inputSchema as JsonSchemaType)]),
+    allTools.map((t) => [t.name, ajv.getValidator(t.inputSchema as JsonSchemaType)]),
   );
+  const schemas = new Map(allTools.map((t) => [t.name, t.inputSchema as unknown as Record<string, unknown>]));
   const v10TimeoutS = config.v10TimeoutS ?? DEFAULT_V10_TIMEOUT_S;
   const actions = new ActionLog(config.actionLog, options.actionLogCap ?? MAX_ACTIONS);
   const contractRef = { version: contract.info.version, ref: pin.ref };
@@ -280,14 +283,18 @@ export function createLiveServer(options: LiveServerOptions): LiveServer {
     tools: [...(tools as unknown as Tool[]), ...(clientTools as unknown as Tool[]), LIVE_STATUS, LIVE_CONTEXT],
   }));
 
-  const callMethod = async (tool: GeneratedTool, args: Record<string, unknown>): Promise<CallToolResult> => {
+  const callMethod = async (tool: GeneratedTool, given: Record<string, unknown>): Promise<CallToolResult> => {
     const name = tool.name;
+    const parsed = objectArgs(tool.inputSchema as unknown as Record<string, unknown>, given);
+    if (parsed.problem) return explained(`Invalid arguments for ${name}: ${parsed.problem}`);
+    const args = parsed.args;
+    const parsedNote = parsed.notes.length > 0 ? `\n(${parsed.notes.join(" ")})` : "";
     const check = validators.get(name)!(args);
     if (!check.valid) {
-      return explained(`Invalid arguments for ${name}: ${check.errorMessage}. Nothing was sent to STP; see the tool's input schema.`);
+      return explained(`Invalid arguments for ${name}: ${check.errorMessage}. Nothing was sent to STP; see the tool's input schema.${parsedNote}`);
     }
     const params: Record<string, unknown> = { ...args };
-    const notes: string[] = [];
+    const notes: string[] = [...parsed.notes];
     const takesPoid = "poid" in tool.inputSchema.properties;
     if (takesPoid && params.poid === undefined) {
       if (COA_DEFAULTED.has(name) && config.coa) {
@@ -306,7 +313,8 @@ export function createLiveServer(options: LiveServerOptions): LiveServer {
     try {
       result = await connection.request(name, params, expectEvents);
     } catch (e) {
-      return explained(e instanceof StpError ? e.message : `STP call ${name} failed: ${(e as Error).message}`);
+      const why = e instanceof StpError ? e.message : `STP call ${name} failed: ${(e as Error).message}`;
+      return explained(`${why}${parsedNote}`);
     }
 
     const { value, dropped } = stripPrologTerm(result);
@@ -372,6 +380,7 @@ export function createLiveServer(options: LiveServerOptions): LiveServer {
     settleMs: options.settleMs ?? SETTLE_MS,
     maxAnswerBytes: maxBytes,
     validator: (name) => validators.get(name),
+    inputSchema: (name) => schemas.get(name),
     provenance,
     clientInfo: () => {
       const c = mcp.server.getClientVersion();

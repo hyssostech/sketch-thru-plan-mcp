@@ -1,6 +1,7 @@
 import type { CallToolResult, ElicitRequestFormParams, ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import type { JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { exclusionReason, type ContractMethod, type ValidationRules } from "stp-mcp-contract-tools";
+import { objectArgs } from "./args.js";
 import type { ActionEntry, ActionLog, Confirmation } from "./actions.js";
 import { StpError, type StpConnection } from "./connection.js";
 import type { LiveContext } from "./context.js";
@@ -39,6 +40,8 @@ export interface WriteDeps {
   settleMs: number;
   maxAnswerBytes: number;
   validator: (name: string) => JsonSchemaValidator<unknown> | undefined;
+  /** The tool's input schema, for the JSON-text check (STP-1473). */
+  inputSchema: (name: string) => Record<string, unknown> | undefined;
   provenance: () => { endpoint: string; session: string | null; answeredAt: string; contract: unknown };
   clientInfo: () => { name: string; version: string } | null;
   /** Whether the MCP client declared the elicitation capability (form mode). */
@@ -130,7 +133,8 @@ export function createWriteCaller(deps: WriteDeps) {
     return { status: "cancelled", message, reason: "the user cancelled (dismissed the request)", at: at() };
   };
 
-  return async function callWrite(method: ContractMethod, args: Json): Promise<CallToolResult> {
+  return async function callWrite(method: ContractMethod, given: Json): Promise<CallToolResult> {
+    let args = given;
     const name = method.name;
     const safety = method["x-stpSafety"] as "write" | "destructive";
     const steps: CheckStep[] = [];
@@ -145,10 +149,11 @@ export function createWriteCaller(deps: WriteDeps) {
       params: stripPrologTerm(args).value,
     };
     let confirmation: Confirmation | undefined;
+    let parsedNote = "";
     const refuse = (step: CheckStep): CallToolResult => {
       steps.push(step);
       log.add({ ...base, session: connection.session, status: "refused", validation: steps, ...(confirmation ? { confirmation } : {}) });
-      return { isError: true, content: [{ type: "text", text: `${step.detail}\n\n${footer()}` }] };
+      return { isError: true, content: [{ type: "text", text: `${step.detail}${parsedNote}\n\n${footer()}` }] };
     };
 
     // 1. dispatchable
@@ -168,7 +173,19 @@ export function createWriteCaller(deps: WriteDeps) {
     const modeStep = checkWriteMode(name, safety, deps.mode);
     if (!modeStep.passed) return refuse(modeStep);
 
-    // 2. params: the contract schema (enum and C2SIM option values by value), then the params STP silently needs
+    // 2. params: a string where an object or array goes (parsed when it is JSON text of that kind, else refused),
+    // the contract schema (enum and C2SIM option values by value), then the params STP silently needs
+    const schema = deps.inputSchema(name);
+    if (schema) {
+      const parsed = objectArgs(schema, args);
+      if (parsed.problem) return refuse({ check: "params", passed: false, detail: `Invalid arguments for ${name}: ${parsed.problem}` });
+      if (parsed.notes.length > 0) {
+        args = parsed.args;
+        parsedNote = `\n(${parsed.notes.join(" ")})`;
+        base.params = stripPrologTerm(args).value;
+        steps.push({ check: "params", passed: true, detail: parsed.notes.join(" ") });
+      }
+    }
     const check = deps.validator(name)?.(args);
     if (!check || !check.valid) {
       return refuse({

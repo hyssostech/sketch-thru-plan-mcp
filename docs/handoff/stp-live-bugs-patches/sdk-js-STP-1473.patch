@@ -1,0 +1,214 @@
+From acfc7386d33995692e9baada09d7e17bbbda9442 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 19:49:08 +0000
+Subject: [PATCH] STP-1473: type the contract's object schemas [skip ci]
+
+Sixteen component schemas had properties but no "type": "object", so a
+validator accepted a string in their place and the engine dropped it.
+They now say they are objects; a guard test keeps every node with
+properties typed. Contract version unchanged: the engine never accepted
+a string there.
+
+Claude-Session: https://claude.ai/code/session_01W2ERf8QtTcZ1Sdaj2oU7h1
+---
+ CHANGELOG.md                         |  5 ++++
+ json-api/sketch-thru-plan-api.json   | 16 ++++++++++++
+ test/contract.object-types.vitest.ts | 38 ++++++++++++++++++++++++++++
+ 3 files changed, 59 insertions(+)
+ create mode 100644 test/contract.object-types.vitest.ts
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 98e237c..6e551e2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,6 +16,11 @@
+   `SendSimulatedSpeechRecognition` is the path for a symbol or task described in words; `SearchSymbol` names the
+   bridge's `/symbol-index.json` route, says its codes are a symbol type's template (default affiliation, echelon
+   00), and its refusal reads `symbol index not available: <source> (<reason>)`, a path or a URL
++- Contract schemas (STP-1473; contract stays 0.9.11): the 16 component schemas that had properties but no type
++  (`LatLon`, `Location`, `StpSymbol`, `StpTask`, `StpTaskOrg` and others) now say `"type": "object"`. Without it a
++  JSON Schema validator accepted a string where one of these goes, and the engine dropped it. The engine never
++  accepted a string there, so no call that worked before is refused now. `test/contract.object-types.vitest.ts`
++  keeps every node with properties typed
+ - `onPenDown` is deprecated: it never fires, because STP sends no PenDown event. It is kept so that code that
+   assigns it still compiles
+ ## Version 0.6.17 - BREAKING: task enum values now match the wire
+diff --git a/json-api/sketch-thru-plan-api.json b/json-api/sketch-thru-plan-api.json
+index b1430db..496fc5a 100644
+--- a/json-api/sketch-thru-plan-api.json
++++ b/json-api/sketch-thru-plan-api.json
+@@ -9649,6 +9649,7 @@
+   "components": {
+     "schemas": {
+       "LatLon": {
++        "type": "object",
+         "description": "Geodetic coordinate (latitude, longitude).",
+         "required": [
+           "lat",
+@@ -9666,6 +9667,7 @@
+         }
+       },
+       "Size": {
++        "type": "object",
+         "description": "Screen-space size (width x height).",
+         "required": [
+           "width",
+@@ -9683,6 +9685,7 @@
+         }
+       },
+       "Location": {
++        "type": "object",
+         "description": "Spatial location and geometry used by STP for symbols and gestures.",
+         "properties": {
+           "fsTYPE": {
+@@ -9731,6 +9734,7 @@
+         }
+       },
+       "ISpeechRecoItem": {
++        "type": "object",
+         "description": "Single speech recognition hypothesis.",
+         "required": [
+           "text",
+@@ -9748,6 +9752,7 @@
+         }
+       },
+       "Sidc": {
++        "type": "object",
+         "description": "Dual-standard military symbol identifiers: STP ships BOTH the 2525D form (partA/partB/partC, symbolSet) and the 2525C form (charlie) for every symbol that has one; clients pick the standard they render.",
+         "properties": {
+           "partA": {
+@@ -9782,6 +9787,7 @@
+         }
+       },
+       "DISCode": {
++        "type": "object",
+         "description": "SISO Entity Type (DIS) code used by C2SIM.",
+         "properties": {
+           "category": {
+@@ -9815,6 +9821,7 @@
+         }
+       },
+       "Resource": {
++        "type": "object",
+         "description": "C2SIM resource details (name, quantities, DIS code).",
+         "properties": {
+           "name": {
+@@ -9839,6 +9846,7 @@
+         }
+       },
+       "StpSymbol": {
++        "type": "object",
+         "description": "STP military symbol and common properties.",
+         "properties": {
+           "fsTYPE": {
+@@ -9994,6 +10002,7 @@
+         }
+       },
+       "StpTaskOrg": {
++        "type": "object",
+         "description": "Task Organization (ORBAT) definition.",
+         "properties": {
+           "fsTYPE": {
+@@ -10095,6 +10104,7 @@
+         ]
+       },
+       "StpTaskOrgRelationship": {
++        "type": "object",
+         "description": "Relationship between TO units.",
+         "properties": {
+           "fsTYPE": {
+@@ -10142,6 +10152,7 @@
+         }
+       },
+       "MovementFeatures": {
++        "type": "object",
+         "description": "Task movement features.",
+         "properties": {
+           "fsTYPE": {
+@@ -10182,6 +10193,7 @@
+         ]
+       },
+       "StpTask": {
++        "type": "object",
+         "description": "STP task definition and common properties.",
+         "properties": {
+           "fsTYPE": {
+@@ -10294,6 +10306,7 @@
+         }
+       },
+       "StpCoa": {
++        "type": "object",
+         "description": "Course of Action (COA) definition.",
+         "properties": {
+           "fsTYPE": {
+@@ -10333,6 +10346,7 @@
+         }
+       },
+       "TaskOrgState": {
++        "type": "object",
+         "description": "State details associated with a TO at a point in time.",
+         "properties": {
+           "fsTYPE": {
+@@ -10379,6 +10393,7 @@
+         "description": "Affiliation used for Symbols, COAs and TOs."
+       },
+       "StpTaskEvent": {
++        "type": "object",
+         "description": "Wire shape of a task as emitted by TaskAdded/TaskModified (built by JsonTask in StpJsonClient.cs), distinct from the StpTask input shape used by AddTask/UpdateTask.",
+         "properties": {
+           "fsTYPE": {
+@@ -10487,6 +10502,7 @@
+         }
+       },
+       "StpTaskOrgUnitEvent": {
++        "type": "object",
+         "description": "Wire shape of a Task Org Unit as emitted by TaskOrgUnitAdded/TaskOrgUnitModified (built by JsonTaskOrgUnit in StpJsonClient.cs), distinct from the StpTaskOrgUnit input shape used by AddTaskOrgUnit/UpdateTaskOrgUnit.",
+         "properties": {
+           "fsTYPE": {
+diff --git a/test/contract.object-types.vitest.ts b/test/contract.object-types.vitest.ts
+new file mode 100644
+index 0000000..f056773
+--- /dev/null
++++ b/test/contract.object-types.vitest.ts
+@@ -0,0 +1,38 @@
++import { describe, it, expect } from 'vitest';
++import * as fs from 'node:fs';
++import * as path from 'node:path';
++
++/**
++ * STP-1473. JSON Schema applies `properties` only to an object, so a schema with properties but no
++ * `"type": "object"` accepts any other value - a string included. A tool generator (stp-mcp) that
++ * validates arguments against this contract then lets a string through where an object goes, and
++ * the engine drops it. Every schema node in the contract that has properties says it is an object.
++ */
++
++const CONTRACT = JSON.parse(
++  fs.readFileSync(path.join(process.cwd(), 'json-api', 'sketch-thru-plan-api.json'), 'utf8'),
++);
++
++function untyped(node: unknown, where: string, out: string[]): string[] {
++  if (Array.isArray(node)) node.forEach((n, i) => untyped(n, `${where}[${i}]`, out));
++  else if (node && typeof node === 'object') {
++    const o = node as Record<string, unknown>;
++    if (o.properties && typeof o.properties === 'object' && !Array.isArray(o.properties) && o.type === undefined) {
++      out.push(where);
++    }
++    for (const [k, v] of Object.entries(o)) untyped(v, `${where}.${k}`, out);
++  }
++  return out;
++}
++
++describe('contract object types (STP-1473)', () => {
++  it('walks the components and the method params', () => {
++    expect(Object.keys(CONTRACT.components.schemas).length).toBeGreaterThan(20);
++    expect(CONTRACT.methods.length).toBeGreaterThan(50);
++  });
++
++  it('types every schema node that has properties as an object', () => {
++    expect(untyped(CONTRACT.components, 'components', [])).toEqual([]);
++    expect(untyped(CONTRACT.methods, 'methods', [])).toEqual([]);
++  });
++});
+-- 
+2.43.0
+

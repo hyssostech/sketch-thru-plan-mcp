@@ -427,7 +427,10 @@ function refusalText(method: string, result: unknown, timeoutS: number): string 
         : JSON.stringify(result);
   const hint = /operation was canceled/i.test(reason)
     ? ` (the engine gave up on its own ${timeoutS} s request timeout)`
-    : "";
+    : reason === "no reason given"
+      ? ` (an STP engine older than 5.11.1 refuses a request it cannot read or does not handle without saying why; ` +
+        `5.11.1 and later name the reason. Check the engine version and the call's arguments)`
+      : "";
   return `STP refused ${method}: ${reason}${hint}`;
 }
 

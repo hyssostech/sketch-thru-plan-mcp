@@ -8,7 +8,9 @@
  * The positions come from the tool's own input schema ($ref into its $defs, allOf, properties, items). A node
  * with properties but no type is read as an object, so a contract pin from before the fix is covered too.
  * Only a position that is an object or an array and nothing else is touched: a node that also allows a
- * string (anyOf / oneOf, a type list) is left to the schema check.
+ * string (anyOf / oneOf, a type list) is left to the schema check. Nor are an additionalProperties object
+ * or a $ref that recurs along its own path walked. None of these reaches an object today, and
+ * test/review-stp-live-bugs.test.ts ("no position args.ts leaves unwalked") fails when a re-pin adds one.
  */
 
 type Schema = Record<string, unknown>;

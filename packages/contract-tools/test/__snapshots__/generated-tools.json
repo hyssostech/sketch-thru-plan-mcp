@@ -1,5 +1,5 @@
 {
-  "contractVersion": "0.9.11",
+  "contractVersion": "0.9.15",
   "tools": [
     {
       "name": "SendPenDown",

@@ -5,6 +5,9 @@
 //   node scripts/update-contract.mjs --check [--ref <ref>]                   exit 1 if a pin is behind <ref>
 //   node scripts/update-contract.mjs --from-git <sdk-js clone> [--ref <ref>] re-pin from a local clone, with git
 //                                                                            (no network; default ref: HEAD)
+//   node scripts/update-contract.mjs --check-reachable [--remote <url>]      exit 1 if a pinned commit is on no
+//                                     [--pin-dir <dir>]                      branch or tag of the remote; 2 if the
+//                                                                            remote cannot be read
 //
 // Each file is pinned to the last commit that touched it, and the pin files record that commit:
 // contract/pin.json for the contract, contract/validations-pin.json for the rules and their schema.
@@ -13,7 +16,9 @@
 //
 // Credential-free: both GitHub endpoints are public. GITHUB_TOKEN, when set, only raises the rate limit.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = "hyssostech/sketch-thru-plan-sdk-js";
@@ -37,6 +42,52 @@ const check = args.includes("--check");
 const fromGit = valueOf("--from-git");
 const ref = valueOf("--ref") ?? (fromGit ? "HEAD" : "main");
 if (check && fromGit) throw new Error("--check compares with GitHub; it does not combine with --from-git");
+
+// ---- --check-reachable: every pinned commit is on a branch or tag of the remote --------------------
+// A pin made with --from-git can name a commit that was never pushed; then nobody else can fetch what
+// the tools were generated from. This fetches the remote's branches and tags (commits only, no trees
+// or blobs) into a throwaway bare repo and asks git which of them contain each pinned commit.
+
+if (args.includes("--check-reachable")) {
+  const remote = valueOf("--remote") ?? `https://github.com/${REPO}.git`;
+  const pinDir = valueOf("--pin-dir");
+  const pinFile = (f, name) => (pinDir ? join(pinDir, name) : f);
+  const pinned = [
+    { what: "contract", ref: JSON.parse(readFileSync(pinFile(CONTRACT_PIN, "pin.json"), "utf8")).ref },
+    { what: "validation rules", ref: JSON.parse(readFileSync(pinFile(RULES_PIN, "validations-pin.json"), "utf8")).ref },
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "stp-pin-"));
+  const bare = (...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  let failed = false;
+  try {
+    bare("init", "-q", "--bare");
+    try {
+      bare("fetch", "-q", "--filter=tree:0", remote, "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*");
+    } catch (e) {
+      console.error(`UNCHECKED: could not fetch the branches and tags of ${remote}: ${String(e.stderr ?? e.message).trim()}`);
+      process.exit(2);
+    }
+    for (const p of pinned) {
+      const on = (() => {
+        try {
+          bare("cat-file", "-e", `${p.ref}^{commit}`);
+        } catch {
+          return [];
+        }
+        return bare("for-each-ref", "--contains", p.ref, "--format=%(refname:short)").split("\n").filter(Boolean);
+      })();
+      if (on.length === 0) {
+        failed = true;
+        console.error(`UNREACHABLE: the pinned ${p.what} commit ${p.ref.slice(0, 12)} is on no branch or tag of ${remote}; push it, or re-pin to a pushed commit.`);
+      } else {
+        console.log(`reachable: the pinned ${p.what} commit ${p.ref.slice(0, 12)} is on ${on.length} ref(s) of ${remote}, e.g. ${on[0].replace(/^origin\//, "")}`);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  process.exit(failed ? 1 : 0);
+}
 
 // ---- sources: GitHub, or a local clone through git -----------------------------------------------
 

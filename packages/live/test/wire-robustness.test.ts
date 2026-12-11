@@ -79,15 +79,34 @@ describe("G: an older engine", () => {
     expect(readTools.length).toBeGreaterThanOrEqual(10);
   });
 
-  it.each(readTools)("%s: an empty refusal says no reason was given and which engine gives one", async (name) => {
-    const engine = await FakeEngine.start({ [name]: { success: false, result: "" } });
+  // The server never learns the engine's version (no method in the contract reports it), so an empty
+  // refusal must not blame one: it says no reason was given and what the caller can check, nothing more.
+  const emptyReasons: Array<[string, unknown]> = [["empty string", ""], ["null", null]];
+  it.each(readTools.flatMap((n) => emptyReasons.map(([label, r]) => [n, label, r] as const)))(
+    "%s, %s reason: an empty refusal says no reason was given and guesses no engine version",
+    async (name, _label, result) => {
+      const engine = await FakeEngine.start({ [name]: { success: false, result } });
+      cleanups.push(() => engine.close());
+      const { client, close } = await connectLive({ url: engine.url });
+      cleanups.push(close);
+      const res = await call(client, name);
+      expect(res.isError).toBe(true);
+      expect(res.text).toContain(`STP refused ${name}: no reason given`);
+      const refusal = res.text.split("\n")[0]; // the provenance line after it carries the engine's address
+      expect(refusal).not.toMatch(/\d+\.\d+\.\d+|older|newer|engine version|later/i);
+      expect(refusal).toMatch(/check the call's arguments/i);
+    },
+  );
+
+  it("a refusal with a reason is passed on as given, with no hint added", async () => {
+    const engine = await FakeEngine.start({ GetAllObjects: { success: false, result: "No active scenario" } });
     cleanups.push(() => engine.close());
     const { client, close } = await connectLive({ url: engine.url });
     cleanups.push(close);
-    const res = await call(client, name);
+    const res = await call(client, "GetAllObjects");
     expect(res.isError).toBe(true);
-    expect(res.text).toContain(`STP refused ${name}: no reason given`);
-    expect(res.text).toMatch(/5\.11\.1/);
+    expect(res.text).toContain("STP refused GetAllObjects: No active scenario");
+    expect(res.text.split("\n")[0]).toBe("STP refused GetAllObjects: No active scenario");
   });
 
   it("a request the engine never answers ends in a timeout error", async () => {

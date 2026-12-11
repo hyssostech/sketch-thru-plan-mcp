@@ -48,3 +48,53 @@ The checks are committed first and run red; the run counts are in the handoff be
 The fix for A goes in the contract (sdk-js). B, C and D are fixed in stp-mcp with one schema-guided step
 before the argument check, and it also covers a contract that is still untyped. G is a hint in the refusal
 text. E and F need no fix unless their checks fail.
+
+## Handoff
+
+**Heads.** stp-mcp `claude/stp-live-bugs`: d65593a (checks, red) then bae3329 (fix), pushed. sdk-js
+`claude/stp-1473-object-types`: acfc738 on 48673ae, committed locally and **not pushed**. Attaching sdk-js
+for push was refused by this session's permission check ("Permission for this action was denied by the
+Claude Code auto mode classifier. Reason: [Unauthorized Access]."). The commit is in
+`docs/handoff/stp-live-bugs-patches/sdk-js-STP-1473.patch`. Engine: read only, no change.
+
+**Landing pair.** stp-mcp pins sdk-js acfc738. If the patch is applied with `git am`, the SHA changes: then
+re-pin with `npm run contract:update -- --ref <landed sha>` and `npx vitest run -u`. The snapshot should not
+change (INFERRED: the pinned file's content is the same). The two land together, sdk-js first.
+
+**Checks (red at d65593a / old pin → green at bae3329 / acfc738).** All VERIFIED with `npm run build && npx vitest run <file>`.
+
+| Check | Size | Red → green |
+|---|---|---|
+| contract-tools `object-types.test.ts` (A) | 2 tests | 1 red → 2/2 |
+| live `string-for-object.test.ts` (B, C, D; 30 generated positions) | 88 tests | 85 red → 88/88 |
+| live `wire-robustness.test.ts` (E 5 and 25 calls, F 2 sessions × 3 restarts, G 15 tools + timeout) | 21 tests | 15 red (G hint) → 21/21 |
+| sdk-js `contract.object-types.vitest.ts` (A, upstream) | 2 tests | 1 red → 2/2 |
+| stp-mcp full suite | 313 tests | 101 failed → 313/313 |
+
+sdk-js full suite: 339/339 before and after the schema change, and `check-openrpc.js` OK (VERIFIED). These
+were measured before the guard file was added; the guard file alone is 2/2.
+Harness fix after the red run: string-for-object `run()` waits for the stub socket to go quiet. An inform's
+frame could arrive after its call returned and count under the next call. That race, not the server, caused
+the first C failures after the fix (VERIFIED by printing both results). B and D were red for the right reason.
+E and F passed before any fix: stp-mcp already serializes sends and re-registers on reconnect (VERIFIED).
+The search-eval floor and `packages/knowledge` are untouched (VERIFIED: `git diff --stat main -- packages/knowledge` is empty).
+No real engine was run (no Docker daemon). Every engine-behaviour claim comes from reading the source (INFERRED in effect).
+
+**Open decisions (recommendation first).**
+1. A string holding JSON where an object goes: **parse it and say so** (done), or refuse it. Refuse-only is a
+   one-line change in `args.ts`, turning the note into a problem.
+2. Contract version: **keep 0.9.11**. Nothing changes on the wire; the schemas now say what the engine always needed.
+3. Keep untyped objects out: **the sdk-js guard test**, rather than having the generator patch types in.
+4. uuid header: **ask STP to downgrade the missing-uuid warning**, because a browser client cannot send the
+   header. Sending it from stp-mcp (Node can) is optional and would only quiet the log.
+5. d845d85 GetScenarioContent fallback: **do not port it**. 5.11.1 and later dispatch the reads (INFERRED from source).
+
+**Jira suggestions.**
+- STP-1473: In Review once the pair lands. Done after one live call on a 5.12 engine with JSON-text args.
+- STP-1474: Resolve. The client side is verified (E, F). Open an STP ticket to downgrade the missing-uuid
+  warning (routing uses Register's sessionId; INFERRED).
+- STP-1475: Close as fixed in 5.11.1 once the deployed image is 5.11.1 or later. Re-check GetAllObjects
+  on that image. stp-mcp now explains an empty refusal from an older engine.
+
+**Trailer.** Commits carry only the `Claude-Session:` trailer. The default `Co-Authored-By` line names a
+model and was dropped under the no-model-identifiers rule.

@@ -30,50 +30,50 @@ path (`server.ts`, `write.ts`, `connection.ts`), so separate branches would conf
 A to D are generated from the contract, so a new object-typed param needs no test edit. A is fixed in the
 contract (sdk-js); B to D by one schema-guided step in `args.ts`; G in the refusal text. E and F passed unfixed.
 
-## Handoff (round 2, after review r1)
+## Handoff (round 3, after reviews r1 and r2)
 
-**Heads.** sdk-js `claude/stp-live-bugs`: acfc738 (object types) then eb995bb (wider guard, version 0.9.15),
-**pushed** (VERIFIED: `git ls-remote origin refs/heads/claude/stp-live-bugs`), off 48673ae (release/5.12), no PR.
-stp-mcp `claude/stp-live-bugs`: re-pinned to eb995bb (contract 0.9.15, rules 1.0.10), pushed with this file.
-Snapshot diff: `contractVersion` only (VERIFIED: `git diff`). Engine: read only, no change.
+**Heads.** sdk-js `claude/stp-live-bugs` off 48673ae (release/5.12): acfc738, eb995bb (version 0.9.15, the
+pin target), then a test-only round-3 commit; no PR. stp-mcp `claude/stp-live-bugs` stays pinned to eb995bb
+(contract 0.9.15, rules 1.0.10), an ancestor of the sdk-js head, so still reachable. Engine: read only.
 
-**Version 0.9.15.** 0.9.13 is taken on two sdk-js branches and 0.9.14 on one; no ref or tag has 0.9.15
-(VERIFIED: `git grep '"version": "0.9.1[3-9]"'` over every fetched branch and tag).
+**Version and landing are the operator's call (Q489).** 0.9.15 is free on every ref (VERIFIED: `git grep`
+over all branches and tags), but eb995bb is built on release/5.12 (0.9.11): it lacks main's 0.9.12-0.9.14
+content, so publishing it as 0.9.15 would mislead SDK users. Not changed here: the version, the pin target.
 
-**Pin reachability.** `node scripts/update-contract.mjs --check-reachable` fetches the sdk-js branches and
-tags (treeless) and exits 1 when a pinned commit is on none of them, 2 when it cannot fetch. It now runs in
-the contract-drift workflow after `--check`. VERIFIED: exit 0, both pins on `claude/stp-live-bugs`.
-`--check` (drift from sdk-js main) is UNCHECKED here: the GitHub API answers 401 in this container. It will
-report drift until sdk-js main carries 0.9.15. VERIFIED with `cmp`: the pinned files match eb995bb and differ
-from main (0.9.12).
+**Pin reachability.** `node scripts/update-contract.mjs --check-reachable` exits 1 when a pinned commit is on
+no sdk-js branch or tag, 2 when it cannot fetch, and 1 with an `INVALID:` reason when a pin file is missing,
+not JSON, or has no full 40-character SHA (checked before any fetch; was a TypeError). VERIFIED: exit 0 on
+the real pins. In `contract-drift.yml` it is now the first script step of the `check` job, with no `if:`;
+`--check` follows with `if: !cancelled()`, so each reports. `--check` is UNCHECKED here (GitHub API 401);
+it reports drift until sdk-js main carries the fix (VERIFIED with `cmp`: pins match eb995bb, not main).
 
-**Review r1 items, all fixed.**
-- The guards now cover components, method params and results, and `x-stpEvents`. They check that each node
-  that has `properties` is typed object (`"object"`, or a list holding it), not just typed. Planted cases cover
-  missing, `"string"`, `"array"`, `["string","null"]` and `"Object"` in every region.
-- `args.ts` does not walk `anyOf`, type lists, `additionalProperties` or a recurring `$ref`. Its doc says so,
-  and the reviewer's `review-stp-live-bugs.test.ts` ("no position args.ts leaves unwalked") is now in the
-  suite and fails when a re-pin adds one.
-- Refusal hint: no method reports the engine version (VERIFIED: grep of the contract and `packages/live/src`).
-  So an empty refusal now says "STP did not say why; check the call's arguments against the tool's input
-  schema" and names no version.
+**Review items fixed.**
+- r1: the guards cover components, method params and results, and `x-stpEvents`; `args.ts` documents what it
+  does not walk and the reviewer's test fails when a re-pin adds one; an empty refusal names no version.
+- r2-1: reachability runs before drift; `drift-workflow.test.ts` fails if the step is removed, moved after
+  `--check` or into another job, or given an `if:` or `continue-on-error`.
+- r2 no-ref: refused with a reason (above), 16 cases in `pin-reachable.test.ts`.
+- r2-2: both guards now say the same: an object-shaped node must be `"type": "object"`, so a type list,
+  `["object","null"]` included, fails in sdk-js too. No schema uses one (VERIFIED: both suites green).
+- r2-3: "object-shaped" now means any object-only keyword: `properties`, `required` (an array, not a param's
+  `required: true`), `additionalProperties`, `patternProperties`, `propertyNames`, `min/maxProperties`,
+  `dependentRequired`. Planted: 9 shapes x 6 bad types x 4 regions in each repo.
 
-**Checks.** VERIFIED with `npm run build && npx vitest run <file>`. Red is against the round-1 code.
+**Checks.** VERIFIED with `npm run build && npx vitest run <file>` (sdk-js: `npx vitest run <file>`).
+Red is against the previous round's code, with the new tests in place.
 
 | Check | Tests | Red → green |
 |---|---|---|
-| contract-tools `object-types.test.ts` | 28 | 20 red (old predicate) → 28/28 |
-| contract-tools `pin-reachable.test.ts` (scratch remote: branch, tag, unpushed, missing, unreadable; real pins) | 5 | 5 red (old script) → 5/5 |
-| live `wire-robustness.test.ts` (G: 15 tools × empty/null reason, plus a given reason) | 37 | 30 red (old hint) → 37/37 |
-| live `review-stp-live-bugs.test.ts` (reviewer's, unchanged) | 12 | → 12/12 |
-| live `string-for-object.test.ts` (B, C, D) | 88 | 88/88 |
-| sdk-js `contract.object-types.vitest.ts` | 23 | 16 red (old predicate) → 23/23 |
-| stp-mcp full suite (20 files) | 372 | 372/372 |
-| sdk-js full suite (37 files); `node json-api/check-openrpc.js` | 362 | 362/362; Validation OK |
+| contract-tools `drift-workflow.test.ts` | 6 | 2 red (old step order) → 6/6 |
+| contract-tools `pin-reachable.test.ts` | 21 | 16 red (TypeError, or fetched first) → 21/21 |
+| contract-tools `object-types.test.ts` | 220 | 192 red (`properties`-only predicate) → 220/220 |
+| live `wire-robustness.test.ts`, `string-for-object.test.ts`, `review-stp-live-bugs.test.ts` | 37, 88, 12 | all green |
+| sdk-js `contract.object-types.vitest.ts` | 219 | 36 red (type list allowed), 192 red (`properties` only) → 219/219 |
+| stp-mcp full suite (21 files) | 586 | 586/586 |
+| sdk-js full suite (37 files); `node json-api/check-openrpc.js` | 558 | 558/558; Validation OK, exit 0 |
 
-search_docs recall@5 is 73/73 = 1.000 (floor 0.98), and tool choice is 36/36 (floor 1); both VERIFIED.
-`git diff --stat main -- packages/knowledge` shows only `test/server.test.ts`, the 0.9.15 version literal; the
-stp-docs pin and the eval are untouched (VERIFIED).
+search_docs recall@5 73/73 = 1.000 (floor 0.98); tool choice 36/36 (floor 1); both VERIFIED. `git diff --stat
+main -- packages/knowledge` shows only `test/server.test.ts` (the 0.9.15 literal); stp-docs pin untouched.
 
 **Owed: live claims, not tried (supervisor ruling).** No engine is reachable here.
 1. STP-1475: GetAllObjects and GetPoidObject answer on a 5.11.1+ image (INFERRED from source).
@@ -87,7 +87,7 @@ stp-docs pin and the eval are untouched (VERIFIED).
 2. uuid header: **ask STP to downgrade the missing-uuid warning**; a browser client cannot send it.
 3. d845d85 GetScenarioContent fallback: **do not port it** (5.11.1+ dispatch the reads; INFERRED).
 
-**Landing.** sdk-js `claude/stp-live-bugs` to main first, then stp-mcp. If the SHA changes on landing, re-pin
+**Landing (after Q489).** sdk-js first, then stp-mcp. If the SHA changes on landing, re-pin
 (`npm run contract:update -- --ref <sha>`, `npx vitest run -u`); `--check-reachable` catches a stale pin.
 Jira: STP-1473 In Review once landed, Done after item 5. STP-1474 resolve (E, F verified client side).
 STP-1475 close once the deployed image is 5.11.1+ and item 1 passes.

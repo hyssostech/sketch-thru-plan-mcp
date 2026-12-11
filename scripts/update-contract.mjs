@@ -7,7 +7,8 @@
 //                                                                            (no network; default ref: HEAD)
 //   node scripts/update-contract.mjs --check-reachable [--remote <url>]      exit 1 if a pinned commit is on no
 //                                     [--pin-dir <dir>]                      branch or tag of the remote; 2 if the
-//                                                                            remote cannot be read
+//                                                                            remote cannot be read; 1 if a pin
+//                                                                            names no full commit SHA
 //
 // Each file is pinned to the last commit that touched it, and the pin files record that commit:
 // contract/pin.json for the contract, contract/validations-pin.json for the rules and their schema.
@@ -52,9 +53,27 @@ if (args.includes("--check-reachable")) {
   const remote = valueOf("--remote") ?? `https://github.com/${REPO}.git`;
   const pinDir = valueOf("--pin-dir");
   const pinFile = (f, name) => (pinDir ? join(pinDir, name) : f);
+  // Each pin must name a full commit SHA, checked before anything is fetched; a pin that does not is
+  // refused with the reason (exit 1), never a stack trace.
+  const readPin = (what, file) => {
+    const refuse = (why) => {
+      console.error(`INVALID: the ${what} pin (${file}) ${why}; re-pin with npm run contract:update.`);
+      process.exit(1);
+    };
+    let text;
+    try { text = readFileSync(file, "utf8"); }
+    catch (e) { refuse(`cannot be read (${e.code === "ENOENT" ? "no such file" : (e.code ?? "unreadable")})`); }
+    let pin;
+    try { pin = JSON.parse(text); } catch { refuse("is not JSON"); }
+    const ref = pin && typeof pin === "object" ? pin.ref : undefined;
+    if (typeof ref !== "string" || !/^[0-9a-f]{40}$/.test(ref)) {
+      refuse(`has ${ref === undefined ? "no ref" : `ref ${JSON.stringify(ref)}`}, not a full 40-character commit SHA`);
+    }
+    return { what, ref };
+  };
   const pinned = [
-    { what: "contract", ref: JSON.parse(readFileSync(pinFile(CONTRACT_PIN, "pin.json"), "utf8")).ref },
-    { what: "validation rules", ref: JSON.parse(readFileSync(pinFile(RULES_PIN, "validations-pin.json"), "utf8")).ref },
+    readPin("contract", pinFile(CONTRACT_PIN, "pin.json")),
+    readPin("validation rules", pinFile(RULES_PIN, "validations-pin.json")),
   ];
   const dir = mkdtempSync(join(tmpdir(), "stp-pin-"));
   const bare = (...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });

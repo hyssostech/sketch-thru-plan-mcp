@@ -66,6 +66,35 @@ describe("contract pins are reachable from a remote ref", () => {
     expect(r.status).toBe(2);
   });
 
+  // A pin that names no full commit SHA is refused with the reason, before any fetch: the remote here
+  // cannot be read, so an exit of 2 (UNCHECKED) would mean the pin was not looked at first.
+  const BAD_PINS: Array<[string, string | null]> = [
+    ["no ref", JSON.stringify({ version: "0.9.15" })],
+    ["a null ref", JSON.stringify({ ref: null })],
+    ["a numeric ref", JSON.stringify({ ref: 42 })],
+    ["a branch name", JSON.stringify({ ref: "main" })],
+    ["a short SHA", JSON.stringify({ ref: onBranch.slice(0, 12) })],
+    ["an option as the ref", JSON.stringify({ ref: "--upload-pack=touch /tmp/x" })],
+    ["text that is not JSON", "ref: abc"],
+    ["no pin file", null],
+  ];
+  for (const [label, text] of BAD_PINS) {
+    for (const which of ["contract", "validation rules"] as const) {
+      it(`refuses the ${which} pin with a reason when it has ${label}`, () => {
+        const dir = mkdtempSync(join(root, "badpin-"));
+        const good = JSON.stringify({ ref: onBranch });
+        const [bad, other] = which === "contract" ? ["pin.json", "validations-pin.json"] : ["validations-pin.json", "pin.json"];
+        writeFileSync(join(dir, other), good);
+        if (text !== null) writeFileSync(join(dir, bad), text);
+        const r = run("--remote", join(root, "no-such-remote.git"), "--pin-dir", dir);
+        expect(r.stderr).not.toMatch(/TypeError|SyntaxError|ENOENT|\n\s+at /);
+        expect(r.stderr).toMatch(new RegExp(`^INVALID: the ${which} pin \\(.*${bad.replace(".", "\\.")}\\) `));
+        expect(r.stderr).toMatch(/full 40-character commit SHA|cannot be read|is not JSON/);
+        expect(r.status).toBe(1);
+      });
+    }
+  }
+
   // The real pins against the real remote. Offline, this is skipped with the reason, never passed.
   const live = run();
   it.skipIf(live.status === 2)(`the committed pins are on a branch or tag of hyssostech/sketch-thru-plan-sdk-js${live.status === 2 ? ` (skipped: ${live.stderr.trim()})` : ""}`, () => {

@@ -37,12 +37,15 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22'
+      # Reachability runs first and unconditionally: a failed step skips the steps after it, so a red
+      # drift check must not hide an unpushed pin (review r2, R2-1; test/drift-workflow.test.ts).
+      - name: Check that the pinned commits are on a branch or tag of sketch-thru-plan-sdk-js
+        run: node scripts/update-contract.mjs --check-reachable
       - name: Compare the pinned contract and validation rules with the published ones
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/update-contract.mjs --check
-      - name: Check that the pinned commits are on a branch or tag of sketch-thru-plan-sdk-js
-        run: node scripts/update-contract.mjs --check-reachable
 
   docs:
     runs-on: ubuntu-latest

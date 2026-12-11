@@ -7,70 +7,78 @@ path (`server.ts`, `write.ts`, `connection.ts`), so separate branches would conf
 
 - STP-1473: 16 of 26 contract component schemas had `properties` but no `"type": "object"`, so a string
   passed (VERIFIED: node walk of the pinned contract). v5.11.1 and release/5.12 answer an unreadable request
-  with `success:false` and a reason (VERIFIED: `git grep -c WireErrors.UnreadableMessage <ref>` = 2); the
-  ticket's "Ignoring" log line is in neither, so that engine was older (INFERRED).
-- STP-1474: no client sends a `uuid` header; the engine uses it only as an agent id and routes by Register's
-  `sessionId` (VERIFIED by reading the bridge's JSON client; impact INFERRED to be none). The "concurrent access
-  on read" text is in none of v5.11.1, release/5.12 or HEAD (VERIFIED: `git grep`, 0 matches).
-- STP-1475: v5.11.1 and release/5.12 dispatch GetAllObjects, GetPoidObject and five more, and give a reason
-  for an undispatched method (VERIFIED: `git grep -c`). No engine is reachable here (no Docker daemon).
+  with `success:false` and a reason (VERIFIED: `git grep -c WireErrors.UnreadableMessage <ref>` = 2).
+- STP-1474: no client sends a `uuid` header; the engine routes by Register's `sessionId` (VERIFIED by reading
+  the bridge's JSON client; impact INFERRED to be none).
+- STP-1475: v5.11.1 and release/5.12 dispatch GetAllObjects, GetPoidObject and five more (VERIFIED: `git grep
+  -c`). No engine is reachable here (no Docker daemon).
 
 ## Ways a fix can be wrong, and the check for each class
 
 | Class | Check (covers it wholesale) | Judge |
 |---|---|---|
-| A. An object-typed node lacks `type` | Walk every generated tool's `inputSchema` and `$defs`; every node with `properties` must allow only objects | the contract's own schemas |
-| B. A non-JSON string where an object or array of objects goes | Every object or array-of-object position (top level, nested, array items), from the generated tools: refused with `isError`, the path named, and nothing for that method reaches the engine | a stub engine's received frames |
-| C. JSON text of the expected kind | Same positions: the call with JSON text has the same outcome and puts the same params on the wire as the call with the parsed value, and it says that it parsed it | the same call with the object, on the stub |
-| D. JSON text of the wrong kind (an array where an object goes, or the reverse) | Refused like B | the stub |
-| E. Concurrent sends from N tool calls | 25 calls at once: every frame parses, cookies are unique, and each call gets its own answer | the stub |
-| F. Reconnect | 3 dropped connections: each connect sends Register with the session id, then JoinScenarioSession | the stub |
-| G. Refusal without a reason | An empty refusal says no reason was given and guesses no engine version (the server never learns it); a reason is passed on as given; a request never answered ends in a timeout `isError` | the stub |
+| A. An object-typed node lacks `type` | Every object-keyword node at every subschema position of every tool input and contract region allows only objects (or `$ref`s one) | the contract's own schemas |
+| B. Non-JSON string where an object goes | Every object position from the generated tools: `isError`, path named, nothing sent | a stub engine's frames |
+| C. JSON text of the expected kind | Same outcome and wire params as the parsed value, and it says it parsed | the same call on the stub |
+| D. JSON text of the wrong kind | Refused like B | the stub |
+| E. / F. Concurrent sends / reconnect | 25 calls at once; 3 dropped connections re-Register and re-join | the stub |
+| G. Refusal without a reason | Says no reason was given; a reason passes through; no answer ends in a timeout `isError` | the stub |
 
-A to D are generated from the contract, so a new object-typed param needs no test edit. A is fixed in the
-contract (sdk-js); B to D by one schema-guided step in `args.ts`; G in the refusal text. E and F passed unfixed.
+## The ref rule (round 5, D714), stated before the code
 
-## Handoff (round 4, Q489 A)
+One resolver picks the sdk-js ref for every mode: `--check`, a re-pin, both with or without `--from-git`, and
+`--check-reachable`. Its order is (1) `--ref`; (2) the pin's `track` (`--track` stands in for it, and only a
+re-pin writes it); (3) otherwise **refuse**. It never uses HEAD and never falls back to main.
+- pin.json that exists but is not a JSON object is refused (`INVALID`, exit 1), as is a `track` that is
+  present but empty, not a string, or not a valid branch name. pin.json that is absent just means no track.
+- No `--ref` and no track: `REFUSED`, exit 1. A flag with no or a repeated value, an unknown argument, or a
+  `--ref` that names the checkout (`HEAD`, `@`, `x@{1}`): `REFUSED`, exit 1.
+- The name becomes one commit first (GitHub API, or `git rev-parse` in the clone); every file is read at its
+  own last commit below it, and the name and commit are printed. In a clone, a local branch that differs from
+  `origin/<name>` is refused; pass `--ref` with the one you mean.
+- The schema is read at its own last commit (G5) and recorded as `schemaRef`. `--check` also compares every
+  pin record field (repo, paths, refs, versions) with the source (N1/N2/R9): `DRIFT: … records no schemaRef`.
+- A version mismatch is `INVALID`, exit 1, no stack (G4). Every git and HTTP call has a timeout (default
+  120 s, `--timeout <s>`), git runs with `GIT_NO_LAZY_FETCH=1`; a timeout is `UNCHECKED`, exit 2.
 
-**Landed by fast-forward.** sdk-js release/5.12 48673ae..296dbd9, no force (VERIFIED: `git merge-base
---is-ancestor origin/release/5.12 HEAD` true before; `git ls-remote` after: release/5.12 = 296dbd9, main
-unchanged at 14585c4, no tag, no PR). The fix is acfc738, eb995bb, the round-3 tests, and 296dbd9 (version).
+## Handoff (round 5, D714)
 
-**Version 0.9.11.1, a patch of the 0.9.11 line.** The contract's `info.version` is a free string. The rules
-schema's `contractVersion` pattern was `^\d+\.\d+\.\d+$`, and 0.9.12 to 0.9.14 are taken on main and other
-branches, so it now allows an optional fourth part (backward compatible); the rules' own `version` stays
-1.0.10. Existing tags (`sdk-v0.6.x`, `plugins-v…`) number packages, not contracts, so no tag form applies.
-A new sdk-js test checks both versions against the patterns their schema declares (red first: 0.9.11.1
-against the 3-part pattern; VERIFIED).
+**Done.** `scripts/update-contract.mjs` has the one resolver above. G5 fixed; `validations-pin.json` re-pinned
+from the clone and gains only `"schemaRef": "296dbd9…"` (the three pinned files are unchanged). r4 nits fixed:
+N3–N5, G4/N6/R12, the reachability timeout, and the guard survivors (`unevaluatedProperties`-only node,
+`dependentSchemas`, `if`/`then`/`else`, `prefixItems`, `contains`, `contentSchema` and every other subschema
+position, `$ref` beside object keywords). Contract-pin messages now share one form, "the contract pin (file)".
+Still out of scope by design: `undispatched-param` (no tool exists for it). Upstream note: the sdk-js guard
+still passes an `unevaluatedProperties`-only node (none exists in the contract today); not changed here.
+README "Re-pinning the contract" and the drift workflow comment restate the rule.
 
-**Tracking release/5.12.** pin.json has `"track": "release/5.12"`. `--check` and a GitHub re-pin default
-to it, `--ref` overrides, `--track` sets it, and a re-pin keeps it. The workflow step is unchanged
-(`--check`), so CI compares with release/5.12. A source it cannot read is now `UNCHECKED` (exit 2,
-reason, no stack), not exit 1 with a stack. `--check --from-git <clone> --ref <ref>` is allowed now.
-`--check-reachable` accepts any branch and names the tracked one.
+**Checks.** VERIFIED with `npm run build && npx vitest run <file>`. Red = the new tests against fc59404's
+script (copied in, `cmp` restored) or, for the guard, the fc59404 walker and predicates swapped in.
 
-**Review items kept.** R2-1 step order, the no-ref refusal, type lists rejected in both repos, and
-`required`/`additionalProperties` as object-only keywords: all still green (rows below).
-
-**Checks.** VERIFIED with `npm run build && npx vitest run <file>` (sdk-js: `npx vitest run <file>`).
-
-| Check | Tests | Red → green |
+| Check | Tests | Red at fc59404 → green |
 |---|---|---|
-| contract-tools `drift-track.test.ts` (new; fake GitHub served locally) | 16 | 13 red (no track, asks main, stack traces, track dropped); `--check --from-git` red on the old script → 16/16 |
-| contract-tools `pin-reachable.test.ts` | 24 | 3 new red (no tracked-branch note) → 24/24, live case included |
-| contract-tools `drift-workflow.test.ts`, `object-types.test.ts` | 6, 220 | 6/6, 220/220 |
-| stp-mcp full suite (22 files) | 605 | 605/605; snapshot diff: `contractVersion` only |
-| sdk-js full suite (37 files); `check-openrpc.js`; `sample-parity.mjs --check` | 559 | 559/559; Validation OK; up to date |
+| `ref-matrix.test.ts` (new): 4 modes × ref given or not × track valid/empty/bad/missing × pin parsable or not × local HEAD on main/track/detached/elsewhere, plus a diverged clone | 136 | 130 red (O2 among them: from-git re-pin on main read HEAD's contract) → 136/136 |
+| `drift-track.test.ts` (refusals, records, G5, timeouts, arguments, version mismatch) | 37 | 29 red → 37/37 |
+| `pin-reachable.test.ts` (schema pin, no-ref refusal, fetch timeout; live case ran) | 27 | 3 red → 27/27 |
+| `object-types.test.ts` (12 shapes × 23 positions × 4 regions, bad types, `$ref` cases) | 1416 | 486 red → 1416/1416 |
+| stp-mcp full suite (23 files) | 1961 | 1961/1961; no snapshot change |
 
-Show it green (VERIFIED): `--check-reachable` exit 0, both pins "including the tracked branch
-release/5.12"; `--check --from-git <sdk-js clone> --ref origin/release/5.12` exit 0 ("up to date"); the three
-pinned files equal `raw.githubusercontent.com/…/release/5.12/…` byte for byte (`curl` + `cmp`). The GitHub
-`--check` itself is UNCHECKED here: the commits API answers 403 (it printed `UNCHECKED`, exit 2). Green in CI
-is INFERRED from the byte comparison. A run with a token from `gh auth token` was denied by the auto-mode
-classifier; it was not retried or routed around.
+Show it green (VERIFIED, exit codes printed): `--check-reachable` exit 0, all three pins "including the tracked
+branch release/5.12"; `--check --from-git <sdk-js clone>` with `--ref origin/release/5.12` and with no `--ref`
+(resolves the track) both exit 0 "up to date … (296dbd907e18)". The GitHub `--check` is UNCHECKED here (commits
+API 403, exit 2); green in CI is INFERRED. No token from `gh auth token` was used (the classifier denied it in
+round 4; not retried). search_docs recall@5 73/73 (floor 0.98); tool choice 36/36 (floor 1). `git diff --stat
+main -- packages/knowledge` shows only `test/server.test.ts` (version literal); stp-docs pin and eval untouched.
 
-search_docs recall@5 73/73 = 1.000 (floor 0.98); tool choice 36/36 (floor 1); both VERIFIED. `git diff --stat
-main -- packages/knowledge` shows only `test/server.test.ts` (version literal); stp-docs pin untouched.
+INFERRED, not reproduced: r4's shallow remote that spawned ~12,000 git processes (a `--depth 1` bare remote
+ends in <0.1 s with both scripts here); `GIT_NO_LAZY_FETCH=1`, `--filter=tree:0` and the timeout bound it.
+
+## Earlier rounds, kept
+
+- Round 4 (Q489 A): sdk-js release/5.12 fast-forwarded 48673ae..296dbd9 (no force, no tag, no PR); contract
+  0.9.11.1, a patch of the 0.9.11 line (rules schema's `contractVersion` pattern allows a fourth part); pin.json
+  tracks release/5.12. sdk-js suite 559/559, `check-openrpc.js` OK, `sample-parity.mjs --check` up to date.
+  R2-1 step order and the round-2 object keywords stay green in the suites above.
 
 **Owed: live claims, not tried (supervisor ruling).** No engine is reachable here.
 1. STP-1475: GetAllObjects and GetPoidObject answer on a 5.11.1+ image (INFERRED from source).
@@ -80,13 +88,12 @@ main -- packages/knowledge` shows only `test/server.test.ts` (version literal); 
 5. One JSON-text object argument through stp-mcp to a live engine, same outcome as the parsed object.
 
 **Open decisions (recommendation first).**
-1. JSON text where an object goes: **parse it and say so** (done), or refuse it (a one-line change in `args.ts`).
+1. JSON text where an object goes: **parse it and say so** (done), or refuse it (one line in `args.ts`).
 2. uuid header: **ask STP to downgrade the missing-uuid warning**; a browser client cannot send it.
 3. Forward-port the fix to sdk-js main (0.9.15 there): **yes, separately**, under its own ruling.
 4. d845d85 GetScenarioContent fallback: **do not port it** (5.11.1+ dispatch the reads; INFERRED).
 
-Jira: STP-1473 In Review now that it is on release/5.12, Done after item 5. STP-1474 resolve (E, F
-verified client side). STP-1475 close once the deployed image is 5.11.1+ and item 1 passes.
+Jira: STP-1473 In Review, Done after item 5. STP-1474 resolve (E, F verified client side). STP-1475 close once
+the deployed image is 5.11.1+ and item 1 passes.
 
-**Trailer.** Commits carry only the `Claude-Session:` trailer. The default `Co-Authored-By` line names a model
-and was dropped; the sdk-js commits' author is the generic "Claude" no-reply identity.
+**Trailer.** Only the `Claude-Session:` trailer; the default `Co-Authored-By` line names a model and was dropped.

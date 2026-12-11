@@ -591,13 +591,17 @@ git diff packages/contract-tools   # review what agents will see change
 ```
 
 The pins follow one sdk-js branch, named by `track` in `contract/pin.json` (now `release/5.12`, the
-contract line STP 5.12 ships). A re-pin and the drift check (`node scripts/update-contract.mjs --check`)
-default to that branch, `--ref` overrides it for one run, and `--track <branch>` changes it. A re-pin
-keeps the track. The check exits 1 on drift, and 2 (`UNCHECKED`) when it cannot read the source.
-`--check-reachable` exits 1 when a pinned commit is on no sdk-js branch or tag.
+contract line STP 5.12 ships). Every mode (re-pin, `--check`, `--from-git`, `--check-reachable`) reads
+one ref, resolved one way: `--ref` if given, else the pin's `track`, else it refuses. It never reads
+`HEAD` or falls back to `main`; a bad or empty track, an unparsable pin.json, or a `--ref` such as `HEAD`
+that names whatever is checked out is refused with the reason. `--track <branch>` changes the track, and
+a re-pin keeps it. With `--from-git`, a local branch that differs from `origin/<branch>` is refused; name
+one with `--ref`. The check compares the files and their pin records, and exits 1 on drift, 2
+(`UNCHECKED`) when it cannot read the source. `--check-reachable` exits 1 when a pinned commit is on no
+sdk-js branch or tag. Git and HTTP reads time out (`--timeout <s>`, default 120).
 
 The same script pins the call-validation rules and their schema (`contract/validations-pin.json`),
-each file at the last commit that touched it; the rules name the contract version they were checked
+each file (the schema included) at the last commit that touched it; the rules name the contract version they were checked
 against, and a re-pin where the two disagree stops. Without GitHub API access, pin from a local
 clone instead (git only, no network):
 

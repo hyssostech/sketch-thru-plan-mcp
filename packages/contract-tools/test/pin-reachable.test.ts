@@ -1,5 +1,7 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,11 +11,24 @@ import { afterAll, describe, expect, it } from "vitest";
  * The pins must name commits someone else can fetch. A pin made from a local clone (--from-git) can
  * name a commit that was never pushed (the cold review of STP-1473 found exactly that).
  * `update-contract.mjs --check-reachable` fetches the remote's branches and tags and fails when a
- * pinned commit is on none of them.
+ * pinned commit is on none of them. It reports against the one resolved ref (--ref, else the pin's
+ * track, else it refuses), and its fetch times out as UNCHECKED instead of hanging.
  */
 
 const SCRIPT = fileURLToPath(new URL("../../../scripts/update-contract.mjs", import.meta.url));
 const run = (...a: string[]) => spawnSync(process.execPath, [SCRIPT, "--check-reachable", ...a], { encoding: "utf8" });
+/** The same, asynchronously, for a remote served from this process (spawnSync would block the server). */
+const runAsync = (...a: string[]) =>
+  new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [SCRIPT, "--check-reachable", ...a], {
+      env: { ...process.env, no_proxy: "127.0.0.1", NO_PROXY: "127.0.0.1" },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
 
 const root = mkdtempSync(join(tmpdir(), "stp-pin-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -32,10 +47,11 @@ const onTag = commit("on a tag only");
 git(work, "push", "-q", remote, `${onTag}:refs/tags/v1`);
 const unpushed = commit("never pushed");
 
-function pins(contractRef: string, rulesRef: string): string {
+function pins(contractRef: string, rulesRef: string, extra: { track?: string; schemaRef?: string } = { track: "some-branch" }): string {
   const dir = mkdtempSync(join(root, "pins-"));
-  writeFileSync(join(dir, "pin.json"), JSON.stringify({ ref: contractRef }));
-  writeFileSync(join(dir, "validations-pin.json"), JSON.stringify({ ref: rulesRef }));
+  const { track, schemaRef } = extra;
+  writeFileSync(join(dir, "pin.json"), JSON.stringify({ ref: contractRef, ...(track ? { track } : {}) }));
+  writeFileSync(join(dir, "validations-pin.json"), JSON.stringify({ ref: rulesRef, ...(schemaRef ? { schemaRef } : {}) }));
   return dir;
 }
 
@@ -43,7 +59,7 @@ describe("contract pins are reachable from a remote ref", () => {
   it("passes when each pinned commit is on a branch or a tag", () => {
     const r = run("--remote", remote, "--pin-dir", pins(onBranch, onTag));
     expect(r.stderr).toBe("");
-    expect(r.stdout).toMatch(/contract commit \w+ is on 2 ref\(s\)/);
+    expect(r.stdout).toMatch(/contract commit \w+ is on 2 ref\(s\) .*, including the tracked branch some-branch\n/);
     expect(r.stdout).toMatch(/validation rules commit \w+ is on 1 ref\(s\).*v1/);
     expect(r.status).toBe(0);
   });
@@ -59,6 +75,44 @@ describe("contract pins are reachable from a remote ref", () => {
     expect(r.stderr).toContain("UNREACHABLE: the pinned contract commit 000000000000");
     expect(r.status).toBe(1);
   });
+
+  it("checks the schema pin too, when the rules pin records one", () => {
+    const r = run("--remote", remote, "--pin-dir", pins(onBranch, onBranch, { track: "some-branch", schemaRef: unpushed }));
+    expect(r.stdout).toMatch(/validation rules commit \w+ is on/);
+    expect(r.stderr).toContain(`UNREACHABLE: the pinned validation rules schema commit ${unpushed.slice(0, 12)} is on no branch or tag`);
+    expect(r.status).toBe(1);
+  });
+
+  it("refuses when the pin tracks no branch and no --ref is given, and reports against --ref when it is", () => {
+    const none = run("--remote", remote, "--pin-dir", pins(onBranch, onBranch, {}));
+    expect(none.stderr).toMatch(/^REFUSED: no ref to report against: .*--ref/);
+    expect(none.stdout).toBe("");
+    expect(none.status).toBe(1);
+    const given = run("--remote", remote, "--pin-dir", pins(onTag, onTag, {}), "--ref", "some-branch");
+    expect(given.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, e\.g\. v1; not on the ref some-branch\n/);
+    expect(given.status).toBe(0);
+    const missing = run("--remote", remote, "--pin-dir", pins(onBranch, onBranch, { track: "release/9.99" }));
+    expect(missing.stdout).toMatch(/; the tracked branch release\/9\.99 is no branch, tag or commit of the remote\n/);
+    expect(missing.status).toBe(0);
+  });
+
+  it("says UNCHECKED, and exits 2 within the timeout, when the remote never answers", async () => {
+    const sockets: Socket[] = [];
+    const hang = createServer(() => {});
+    hang.on("connection", (s) => sockets.push(s));
+    await new Promise<void>((r) => hang.listen(0, "127.0.0.1", r));
+    try {
+      const started = Date.now();
+      const url = `http://127.0.0.1:${(hang.address() as AddressInfo).port}/r.git`;
+      const r = await runAsync("--remote", url, "--pin-dir", pins(onBranch, onBranch), "--timeout", "2");
+      expect(r.stderr).toMatch(/^UNCHECKED: could not fetch the branches and tags of .*: git fetch timed out after 2 s\n$/);
+      expect(r.status).toBe(2);
+      expect(Date.now() - started).toBeLessThan(15_000);
+    } finally {
+      for (const s of sockets) s.destroy();
+      hang.close();
+    }
+  }, 30_000);
 
   it("says it could not check, and exits 2, when the remote cannot be read", () => {
     const r = run("--remote", join(root, "no-such-remote.git"), "--pin-dir", pins(onBranch, onBranch));
@@ -88,9 +142,9 @@ describe("contract pins are reachable from a remote ref", () => {
     };
 
     it("accepts a commit that is only on release/5.12", () => {
-      const r = run("--remote", rel, "--pin-dir", pins(onReleaseOnly, onReleaseOnly));
+      const r = run("--remote", rel, "--pin-dir", tracked(onReleaseOnly));
       expect(r.stderr).toBe("");
-      expect(r.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, e\.g\. release\/5\.12\n/);
+      expect(r.stdout).toMatch(/contract commit \w+ is on 1 ref\(s\) .*, including the tracked branch release\/5\.12\n/);
       expect(r.status).toBe(0);
     });
 
@@ -124,7 +178,7 @@ describe("contract pins are reachable from a remote ref", () => {
     for (const which of ["contract", "validation rules"] as const) {
       it(`refuses the ${which} pin with a reason when it has ${label}`, () => {
         const dir = mkdtempSync(join(root, "badpin-"));
-        const good = JSON.stringify({ ref: onBranch });
+        const good = JSON.stringify({ ref: onBranch, track: "some-branch" });
         const [bad, other] = which === "contract" ? ["pin.json", "validations-pin.json"] : ["validations-pin.json", "pin.json"];
         writeFileSync(join(dir, other), good);
         if (text !== null) writeFileSync(join(dir, bad), text);

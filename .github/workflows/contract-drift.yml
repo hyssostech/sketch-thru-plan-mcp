@@ -6,8 +6,8 @@ name: Contract drift
 # rules (hyssostech/sketch-thru-plan-sdk-js, json-api/sketch-thru-plan-api.json and
 # json-api/sketch-thru-plan-validations*.json) have moved past the pins, so a re-pin
 # is a reviewed change rather than a surprise. The pins follow the branch named by `track` in
-# contract/pin.json (release/5.12), so --check compares with that branch, not main; a source it cannot
-# read is UNCHECKED (exit 2), not drift (exit 1).
+# contract/pin.json (release/5.12), so --check compares with that branch; with no track it refuses,
+# never HEAD or main. A source it cannot read is UNCHECKED (exit 2), not drift (exit 1).
 # The docs corpus (packages/knowledge/stp-docs, from hyssostech/stp-docs) is pinned the same way and
 # checked by the second job.
 # Credential-free: both repos are public.

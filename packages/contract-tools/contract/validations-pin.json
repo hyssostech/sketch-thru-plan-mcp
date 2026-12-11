@@ -3,6 +3,7 @@
   "path": "json-api/sketch-thru-plan-validations.json",
   "schemaPath": "json-api/sketch-thru-plan-validations.schema.json",
   "ref": "296dbd907e18cec47e58a526bad9b298ae7dfd01",
+  "schemaRef": "296dbd907e18cec47e58a526bad9b298ae7dfd01",
   "version": "1.0.10",
   "contractVersion": "0.9.11.1"
 }

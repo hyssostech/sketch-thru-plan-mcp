@@ -76,6 +76,8 @@ export interface ValidationsPin {
   path: string;
   schemaPath: string;
   ref: string;
+  /** The last commit that touched the schema, which need not be `ref` (older pins lack it). */
+  schemaRef?: string;
   version: string;
   contractVersion: string;
 }

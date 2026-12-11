@@ -47,6 +47,8 @@ const DEFAULT_SCRIPT: Script = {
 
 export class FakeEngine {
   readonly received: Received[] = [];
+  /** Frames that were not well-formed JSON (two writes interleaved on the socket, say). */
+  readonly malformed: string[] = [];
   readonly sockets = new Set<WebSocket>();
   script: Script;
 
@@ -99,7 +101,13 @@ export class FakeEngine {
   }
 
   private async handle(ws: WebSocket, text: string): Promise<void> {
-    const frame = JSON.parse(text) as { method: string; params: { jsonRequest: string; cookie: number; timeout: unknown } };
+    let frame: { method: string; params: { jsonRequest: string; cookie: number; timeout: unknown } };
+    try {
+      frame = JSON.parse(text);
+    } catch {
+      this.malformed.push(text);
+      return;
+    }
     if (frame.method !== "Request") {
       const params = (frame.params ?? {}) as unknown as Record<string, unknown>;
       this.received.push({ method: frame.method, params, cookie: -1, timeout: undefined, wire: "inform" });

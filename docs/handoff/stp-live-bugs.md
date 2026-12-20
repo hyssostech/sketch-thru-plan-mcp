@@ -84,7 +84,7 @@ The sdk-js object-type guard skips the `unevaluated*` keywords: an `unevaluatedP
 ## Jira
 
 STP-1473 In Review, Done after item 5. STP-1474 resolve (E, F verified client side). STP-1475 close once the
-deployed image is 5.11.1+ and item 1 passes. STP-1879 open (N-T, N-A above).
+deployed image is 5.11.1+ and item 1 passes. STP-1879 fixed on claude/STP-1879 (N-T, N-A above; see its section).
 
 ## Earlier rounds, kept
 

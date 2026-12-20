@@ -125,8 +125,9 @@ describe("GitHub mode gives clone mode's verdict (STP-1879)", () => {
     } finally { repoUp = true; }
   });
   it("the pin the repo keeps still reads green in GitHub mode", async () => {
-    const r = await viaGitHub([]);
+    const dir = pinDir();
+    const r = await run(["--api-base", `${base}/api`, "--raw-base", `${base}/raw`, "--pin-dir", dir]);
     expect(r.status).toBe(0);
-    expect(readFileSync(join(pinDir(), "pin.json"), "utf8")).toContain(TRACK);
+    expect(JSON.parse(readFileSync(join(dir, "pin.json"), "utf8")).track).toBe(TRACK); // the pin this run used
   });
 });

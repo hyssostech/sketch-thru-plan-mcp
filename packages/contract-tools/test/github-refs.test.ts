@@ -105,6 +105,15 @@ describe("GitHub mode gives clone mode's verdict (STP-1879)", () => {
       expect(gh.stderr).not.toMatch(/^\s+at /m);
     });
   }
+  it("the INVALID advice in GitHub mode names GitHub, not a clone", async () => {
+    for (const [extra, track] of [[["--ref", "gone"], undefined], [[], "gone"], [["--ref", "0".repeat(40)], undefined]] as Array<[string[], string | undefined]>) {
+      const gh = await viaGitHub(extra, track);
+      expect(gh.stderr).toMatch(/^INVALID: /);
+      expect(gh.stderr).not.toMatch(/fetch|clone|stale/i);
+      expect(gh.stderr).toMatch(/GitHub/);
+    }
+    expect((await viaGit(["--ref", "gone"])).stderr).toMatch(/fetch it first if .* is stale/); // clone mode's text is unchanged
+  });
   it("a repo that does not exist or cannot be reached stays UNCHECKED, exit 2", async () => {
     repoUp = false;
     try {

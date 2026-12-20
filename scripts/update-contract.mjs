@@ -132,10 +132,12 @@ function resolveIn(g, where, src) {
 function decide(src, where, p) {
   const n = src.name;
   const who = src.flag ? `${src.flag} ${n}` : `the tracked branch ${n}`;
-  const pinFix = src.flag ? "" : `; it is the track in the contract pin (${src.file}): fetch it if the clone is stale, or re-pin with --track <branch>`;
+  // Advice fits the source: a clone can be stale (fetch it), GitHub is the truth (check the name there).
+  const stale = p.github ? `check the name on GitHub` : `fetch it first if ${where} is stale`;
+  const pinFix = src.flag ? "" : `; it is the track in the contract pin (${src.file}): ${p.github ? "check the branch on GitHub" : "fetch it if the clone is stale"}, or re-pin with --track <branch>`;
   if (src.kind === "sha") {
     if (p.clashes.length) refused(`${who} is a commit SHA and also the name of ${p.clashes.join(" and ")} in ${where}; rename that ref, or name another commit.`);
-    if (p.sha !== n) invalid(`${who} is no commit of ${where}; fetch it first if ${where} is stale.`);
+    if (p.sha !== n) invalid(`${who} is no commit of ${where}; ${stale}.`);
     return { sha: p.sha, via: `the commit ${n}` };
   }
   const found = [];
@@ -143,7 +145,7 @@ function decide(src, where, p) {
   if (p.tag) found.push({ sha: p.tag, via: `the tag ${n}` });
   if (p.tracking) found.push({ sha: p.tracking, via: `the remote-tracking branch ${n}` });
   if (found.length === 0) {
-    invalid(`${who} is no ${src.kind === "branch" ? "branch" : "branch, tag or commit"} of ${where}${pinFix || `; fetch it first if ${where} is stale`}.`);
+    invalid(`${who} is no ${src.kind === "branch" ? "branch" : "branch, tag or commit"} of ${where}${pinFix || `; ${stale}`}.`);
   }
   if (new Set(found.map((f) => f.sha)).size > 1) {
     refused(`${who} names more than one commit in ${where}: ${found.map((f) => `${f.via.replace(/^the tracked /, "the ")} (${f.sha.slice(0, 12)})`).join(", ")}; name the full 40-character commit SHA.`);
@@ -377,11 +379,11 @@ async function main() {
         const clashes = [];
         for (const k of ["heads", "tags"]) if (await lookup(`git/ref/${k}/${enc(name)}`)) clashes.push(`refs/${k}/${name}`);
         const c = await lookup(`commits/${name}`, [404, 422]);
-        return decide(src, where, { clashes, sha: c?.sha });
+        return decide(src, where, { clashes, sha: c?.sha, github: true });
       }
       const head = await commitOf(await lookup(`git/ref/heads/${enc(name)}`));
       const tag = src.kind === "name" ? await commitOf(await lookup(`git/ref/tags/${enc(name)}`)) : undefined;
-      return decide(src, where, { head, tag });
+      return decide(src, where, { head, tag, github: true });
     });
   }
 

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { githubFake } from "./github-fake.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
@@ -87,37 +88,15 @@ function expected(rev: string) {
 const clone = join(root, "clone");
 git(root, "clone", "-q", upstream, clone);
 
-// GitHub, served from the upstream repo. Its name resolution is git's own (`git log <name>`); what the
-// real API does with these names is INFERRED, which is why every form is refused before any request.
+// GitHub, served from the upstream repo by github-fake.ts (answers INFERRED from GitHub's documentation).
 let server: Server;
 let base = "";
 let requests = 0;
 beforeAll(async () => {
+  const fake = githubFake(upstream, REPO);
   server = createServer((req, res) => {
     requests++;
-    const url = new URL(req.url ?? "/", "http://x");
-    const tryGit = (...a: string[]) => {
-      try {
-        return git(upstream, ...a);
-      } catch {
-        return "";
-      }
-    };
-    if (url.pathname === `/api/repos/${REPO}/commits`) {
-      const path = url.searchParams.get("path");
-      const sha = tryGit("log", "-1", "--format=%H", url.searchParams.get("sha") ?? "", ...(path ? ["--", path] : []));
-      if (!sha && !path) return res.writeHead(422).end(JSON.stringify({ message: "No commit found for SHA" }));
-      return res.end(JSON.stringify(sha ? [{ sha }] : []));
-    }
-    const raw = url.pathname.match(new RegExp(`^/raw/${REPO}/([0-9a-f]{40})/(.+)$`));
-    if (raw) {
-      try {
-        return res.end(execFileSync("git", ["-C", upstream, "show", `${raw[1]}:${raw[2]}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-      } catch {
-        return res.writeHead(404).end();
-      }
-    }
-    res.writeHead(404).end();
+    fake(req, res);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -195,8 +174,8 @@ const ROWS: Row[] = [
   { form: "an upper-case 40-character SHA", name: trackTip.toUpperCase(), verdict: "REFUSED" },
   { form: "a SHA prefix that is also a branch", name: PREFIX, verdict: "REFUSED" },
   { form: "a full SHA used as a track", name: trackTip, verdict: "REFUSED", sources: ["--track", "the pin's track"] },
-  { form: "a full SHA that is also a branch name", name: clashTip, verdict: "REFUSED", sources: ["--ref"], modes: ["git", "reach"] },
-  { form: "a name that is both a branch and a tag, at different commits", name: "dup", verdict: "REFUSED", sources: ["--ref"], modes: ["git", "reach"] },
+  { form: "a full SHA that is also a branch name", name: clashTip, verdict: "REFUSED", sources: ["--ref"] },
+  { form: "a name that is both a branch and a tag, at different commits", name: "dup", verdict: "REFUSED", sources: ["--ref"] },
   { form: "a name starting with -", name: "-main", verdict: "INVALID" },
   { form: "a branch that does not exist (a deleted track, N-T)", name: "gone", verdict: "INVALID" },
 ];
@@ -228,10 +207,8 @@ describe("one ref-name rule for --ref, --track and the pin's track, in every mod
 // report says what kind of ref was read (N-A).
 describe("the forms a ref may take are read as what they are", () => {
   const ok: Array<{ form: string; name: string; source: Source; rev: string; kind: RegExp; github?: RegExp; modes: Mode["kind"][] }> = [
-    // GitHub's commits API resolves a name without saying whether it is a branch or a tag: "the ref".
-    { form: "a full lowercase SHA", name: clashTip, source: "--ref", rev: clashTip, kind: new RegExp(`the commit ${clashTip}`), modes: ["github"] },
     { form: "a full lowercase SHA", name: trackTip, source: "--ref", rev: trackTip, kind: new RegExp(`the commit ${trackTip}`), modes: ["github", "git", "reach"] },
-    { form: "a tag", name: "v-tag", source: "--ref", rev: "v-tag", kind: /the tag v-tag/, github: /the ref v-tag/, modes: ["github", "git", "reach"] },
+    { form: "a tag", name: "v-tag", source: "--ref", rev: "v-tag", kind: /the tag v-tag/, modes: ["github", "git", "reach"] },
     { form: "a branch", name: "dup", source: "--track", rev: "refs/heads/dup", kind: /the tracked branch dup/, modes: ["git", "reach"] },
     { form: "a remote-tracking branch", name: `origin/${TRACK}`, source: "--ref", rev: TRACK, kind: new RegExp(`the remote-tracking branch origin/${TRACK}`), modes: ["git"] },
   ];

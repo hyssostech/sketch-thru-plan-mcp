@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { githubFake } from "./github-fake.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
@@ -104,30 +105,7 @@ for (const head of HEADS) {
 let server: Server;
 let base = "";
 beforeAll(async () => {
-  server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://x");
-    const tryGit = (...a: string[]) => {
-      try {
-        return git(upstream, ...a);
-      } catch {
-        return "";
-      }
-    };
-    if (url.pathname === `/api/repos/${REPO}/commits`) {
-      const path = url.searchParams.get("path");
-      const sha = tryGit("log", "-1", "--format=%H", url.searchParams.get("sha") ?? "", ...(path ? ["--", path] : []));
-      return res.end(JSON.stringify(sha ? [{ sha }] : []));
-    }
-    const raw = url.pathname.match(new RegExp(`^/raw/${REPO}/([0-9a-f]{40})/(.+)$`));
-    if (raw) {
-      try {
-        return res.end(execFileSync("git", ["-C", upstream, "show", `${raw[1]}:${raw[2]}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-      } catch {
-        return res.writeHead(404).end();
-      }
-    }
-    res.writeHead(404).end();
-  });
+  server = createServer(githubFake(upstream, REPO));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

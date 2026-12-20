@@ -100,14 +100,12 @@ function resolveIn(g, where, src) {
     }
   };
   const n = src.name;
-  const who = src.flag ? `${src.flag} ${n}` : `the tracked branch ${n}`;
-  const pinFix = src.flag ? "" : `; it is the track in the contract pin (${src.file}): fetch it if the clone is stale, or re-pin with --track <branch>`;
   if (src.kind === "sha") {
-    const named = ["refs/heads/", "refs/remotes/origin/", "refs/tags/"].filter((p) => at(`${p}${n}`));
-    if (named.length) refused(`${who} is a commit SHA and also the name of ${named.map((p) => `${p}${n}`).join(" and ")} in ${where}; rename that ref, or name another commit.`);
     const sha = at(n);
-    if (sha !== n) invalid(`${who} is no commit of ${where}; fetch it first if ${where} is stale.`);
-    return { sha, via: `the commit ${n}` };
+    return decide(src, where, {
+      clashes: ["refs/heads/", "refs/remotes/origin/", "refs/tags/"].filter((p) => at(`${p}${n}`)).map((p) => `${p}${n}`),
+      sha,
+    });
   }
   const local = at(`refs/heads/${n}`);
   const origin = at(`refs/remotes/origin/${n}`);
@@ -117,14 +115,33 @@ function resolveIn(g, where, src) {
         `update one, or name the one meant: --ref origin/${n}, or --ref ${local} for the local branch.`,
     );
   }
-  const found = [];
-  if (local ?? origin) found.push({ sha: local ?? origin, via: src.kind === "branch" ? `the tracked branch ${n}` : `the branch ${n}` });
-  if (src.kind === "name") {
-    const tag = at(`refs/tags/${n}`);
-    if (tag) found.push({ sha: tag, via: `the tag ${n}` });
-    const tracking = n.includes("/") ? at(`refs/remotes/${n}`) : undefined;
-    if (tracking) found.push({ sha: tracking, via: `the remote-tracking branch ${n}` });
+  return decide(src, where, {
+    head: local ?? origin,
+    tag: src.kind === "name" ? at(`refs/tags/${n}`) : undefined,
+    tracking: src.kind === "name" && n.includes("/") ? at(`refs/remotes/${n}`) : undefined,
+  });
+}
+
+/**
+ * The one verdict on a name, shared by the clone and by GitHub (STP-1879): `p` is what the source holds
+ * under that name, looked up as exactly what it is. { clashes, sha } for a full SHA (the ref paths that
+ * also carry it, and the commit it names, if any); { head, tag, tracking } for a name (the commit of each).
+ * A track is a branch: a tag does not count. A name that is more than one commit, or a SHA that is also a
+ * ref name, is REFUSED; a name that is nothing is INVALID. Returns { sha, via }.
+ */
+function decide(src, where, p) {
+  const n = src.name;
+  const who = src.flag ? `${src.flag} ${n}` : `the tracked branch ${n}`;
+  const pinFix = src.flag ? "" : `; it is the track in the contract pin (${src.file}): fetch it if the clone is stale, or re-pin with --track <branch>`;
+  if (src.kind === "sha") {
+    if (p.clashes.length) refused(`${who} is a commit SHA and also the name of ${p.clashes.join(" and ")} in ${where}; rename that ref, or name another commit.`);
+    if (p.sha !== n) invalid(`${who} is no commit of ${where}; fetch it first if ${where} is stale.`);
+    return { sha: p.sha, via: `the commit ${n}` };
   }
+  const found = [];
+  if (p.head) found.push({ sha: p.head, via: src.kind === "branch" ? `the tracked branch ${n}` : `the branch ${n}` });
+  if (p.tag) found.push({ sha: p.tag, via: `the tag ${n}` });
+  if (p.tracking) found.push({ sha: p.tracking, via: `the remote-tracking branch ${n}` });
   if (found.length === 0) {
     invalid(`${who} is no ${src.kind === "branch" ? "branch" : "branch, tag or commit"} of ${where}${pinFix || `; fetch it first if ${where} is stale`}.`);
   }
@@ -329,30 +346,42 @@ async function main() {
   }
 
   /**
-   * The one commit `src` names in the source. On GitHub the commits API resolves the name (what it does
-   * with a name that is both a branch and a tag is not decided here); a name it answers 422 or no commit
-   * for is INVALID.
+   * The one commit `src` names in the source, decided by the same rule as a clone's (decide()). On GitHub
+   * the name is looked up as exactly what it is: git/ref/heads/<n> and git/ref/tags/<n> (a track is a head
+   * only), commits/<sha> for a full SHA. GitHub answers 404 for a ref it does not have, and also for a repo
+   * that does not exist or cannot be read: a 404 is a missing ref only once the repo itself answers.
    */
   function resolve() {
     return reading(`resolving ${name}`, async () => {
       if (fromGit) return resolveIn(git, fromGit, src);
-      let list;
-      try {
-        list = await (await get(`${API}/repos/${REPO}/commits?sha=${encodeURIComponent(name)}&per_page=1`, "application/vnd.github+json")).json();
-      } catch (e) {
-        // 422 is GitHub's answer for a name that is no commit (INFERRED); a 404 (no such repo or endpoint)
-        // or any other failure is the source not answering: UNCHECKED, not a missing ref.
-        if (e.status !== 422) throw e;
-        list = [];
-      }
-      const sha = list?.[0]?.sha;
-      const who = src.flag ? `${src.flag} ${name}` : `the tracked branch ${name}`;
-      if (!sha) invalid(`${who} is no ${src.kind === "branch" ? "branch" : "branch, tag or commit"} of ${REPO}${src.flag ? "" : `; it is the track in the contract pin (${src.file}): re-pin with --track <branch>`}.`);
+      const json = async (path) => (await get(`${API}/repos/${REPO}/${path}`, "application/vnd.github+json")).json();
+      const enc = (n) => n.split("/").map(encodeURIComponent).join("/");
+      /** The object at `path`, or undefined for GitHub's "no such" (404, or 422 for a commit), once the repo answers. */
+      const lookup = async (path, absent = [404]) => {
+        try {
+          return await json(path);
+        } catch (e) {
+          if (!absent.includes(e.status)) throw e;
+          await get(`${API}/repos/${REPO}`, "application/vnd.github+json"); // no repo, no access: throws, UNCHECKED
+          return undefined;
+        }
+      };
+      /** A ref's commit: an annotated tag is followed to what it tags. */
+      const commitOf = async (r) => {
+        let o = r?.object;
+        for (let i = 0; o && o.type === "tag" && i < 5; i++) o = (await lookup(`git/tags/${o.sha}`))?.object;
+        return o?.type === "commit" ? o.sha : undefined;
+      };
+      const where = REPO;
       if (src.kind === "sha") {
-        if (sha !== name) refused(`${who} resolves to ${sha} on GitHub, not to itself; name another commit.`);
-        return { sha, via: `the commit ${name}` };
+        const clashes = [];
+        for (const k of ["heads", "tags"]) if (await lookup(`git/ref/${k}/${enc(name)}`)) clashes.push(`refs/${k}/${name}`);
+        const c = await lookup(`commits/${name}`, [404, 422]);
+        return decide(src, where, { clashes, sha: c?.sha });
       }
-      return { sha, via: src.kind === "branch" ? `the tracked branch ${name}` : `the ref ${name}` };
+      const head = await commitOf(await lookup(`git/ref/heads/${enc(name)}`));
+      const tag = src.kind === "name" ? await commitOf(await lookup(`git/ref/tags/${enc(name)}`)) : undefined;
+      return decide(src, where, { head, tag });
     });
   }
 

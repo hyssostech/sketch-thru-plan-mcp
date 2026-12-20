@@ -601,8 +601,8 @@ read. A name that is both a branch and a tag, or a SHA that is also a ref name, 
 a name the source does not have is `INVALID` (exit 1). `--track <branch>` changes the track, and a re-pin
 keeps it. With `--from-git`, a local branch that differs from `origin/<branch>` is refused; name one with
 `--ref`. The check compares the files and their pin records, and exits 1 on drift, 2 (`UNCHECKED`) when it
-cannot read the source. On GitHub the commits API resolves the name, so a branch/tag clash there is not
-detected; check from a clone for that. `--check-reachable` exits 1 when a pinned commit is on no
+cannot read the source. GitHub mode looks the name up as `git/ref/heads/<n>` and `git/ref/tags/<n>`, so it gives a clone's
+verdicts (a clash is refused, a tag is no track, a missing name is `INVALID`); a repo it cannot read is `UNCHECKED`. `--check-reachable` exits 1 when a pinned commit is on no
 sdk-js branch or tag, and 2 (`UNCHECKED`) when the remote is shallow, since that cannot be decided. Git
 and HTTP reads time out (`--timeout <s>`, default 120).
 

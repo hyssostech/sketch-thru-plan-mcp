@@ -21,7 +21,7 @@ The MCP thread stops here. Code is frozen at the head below; the only later comm
   `test/server.test.ts` (version literal). Clone mode and `--check-reachable` green (below). GitHub mode is
   UNCHECKED here (commits API 403 without tokens, exit 2); green in CI is INFERRED.
 
-## STP-1879: open, GitHub mode only, low reach (not fixed in this thread, by D718)
+## STP-1879: fixed on claude/STP-1879 (GitHub mode only; the text below is the original report)
 
 - **N-T.** Real GitHub answers **404** for a ref it does not have; the test fakes answer **422**. The script maps
   422 → `INVALID` and 404 → `UNCHECKED` (a 404 can also mean no repo or no access), so on real GitHub a
@@ -30,7 +30,7 @@ The MCP thread stops here. Code is frozen at the head below; the only later comm
 - **N-A.** GitHub mode resolves a name through `commits?sha=`, which cannot see a branch/tag clash, so a name
   that is both is not refused there, and a tag is accepted as a track. Clone mode refuses both. Fix: resolve
   through `git/ref/heads/<n>` and `git/ref/tags/<n>` explicitly; a track must be a head.
-- Workaround meanwhile (README says so): re-pin and check from a clone (`--from-git`).
+- Workaround (no longer needed): re-pin and check from a clone (`--from-git`).
 
 ## The ref rule (D714)
 

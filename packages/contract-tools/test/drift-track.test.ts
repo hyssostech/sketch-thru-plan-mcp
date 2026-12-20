@@ -62,13 +62,20 @@ let base = "";
 beforeAll(async () => {
   server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
+    // GitHub answers 404 for a ref it does not have, and 404 for a repo it does not have (STP-1879).
+    if (url.pathname === `/api/repos/${REPO}`) return res.writeHead(upstream.commits === 404 ? 404 : 200).end("{}");
+    const ref = url.pathname.match(new RegExp(`^/api/repos/${REPO}/git/ref/(heads|tags)/(.+)$`));
+    if (ref) {
+      if (upstream.commits === 404 || upstream.commits === "gone" || ref[1] === "tags") return res.writeHead(404).end('{"message":"Not Found"}');
+      asked.push(decodeURIComponent(ref[2]));
+      return res.end(JSON.stringify({ object: { sha: TIP, type: "commit" } }));
+    }
     if (url.pathname === `/api/repos/${REPO}/commits`) {
       const path = url.searchParams.get("path");
-      (path === null ? asked : atTip).push(url.searchParams.get("sha") ?? "");
+      atTip.push(url.searchParams.get("sha") ?? "");
       if (upstream.commits === 404) return res.writeHead(404).end("{}");
-      const sha = path === null ? TIP : upstream.shas[path];
-      // "empty": the ref resolves, but no commit at it touches the files. "gone": the ref is no commit (422).
-      if (upstream.commits === "gone" && path === null) return res.writeHead(422).end("{}");
+      const sha = upstream.shas[path ?? ""];
+      // "empty": the ref resolves, but no commit at it touches the files.
       return res.end(JSON.stringify((upstream.commits === "empty" && path !== null) || !sha ? [] : [{ sha }]));
     }
     const raw = url.pathname.match(new RegExp(`^/raw/${REPO}/([0-9a-f]{40})/(.+)$`));
